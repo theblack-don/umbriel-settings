@@ -2026,6 +2026,8 @@ void SettingsWindow::resetOutput(std::string_view output) {
       "position",
       "scale",
       "transform",
+      "workspaces",
+      "min_workspaces",
       "vrr",
       "hdr",
       "sdr_white",
@@ -2352,7 +2354,8 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
   hero->addChild(std::move(heroRow));
   hero->addChild(makeLabel(
       "Output configuration is written to the managed settings file as [output.<connector>] overrides. "
-      "Enable, mode, position, scale, rotation, VRR, and advanced display fields are available below.",
+      "Enable, mode, position, workspace inventory and minimum, scale, rotation, VRR, and advanced display "
+      "fields are available below.",
       Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
   page->addChild(std::move(hero));
@@ -2424,8 +2427,8 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
   for (const umbriel::Output& output : m_state.outputs) {
     const bool anyOverride = [&]() {
       static constexpr std::string_view kKeys[] = {
-          "enabled", "mode", "position", "scale", "transform", "vrr", "hdr",
-          "bit_depth", "direct_scanout", "tearing", "focus_at_startup",
+          "enabled", "mode", "position", "scale", "transform", "workspaces", "min_workspaces",
+          "vrr", "hdr", "bit_depth", "direct_scanout", "tearing", "focus_at_startup",
       };
       for (const std::string_view key : kKeys) {
         if (outputOverridden(output.name, key)) {
@@ -2651,6 +2654,97 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
         },
     }));
     addRow("Position", std::move(positionRow));
+
+    // Workspaces. Named lists are schema-valid but left for file management.
+    const toml::node* workspacesNode = m_store.get(outputPath(output.name, "workspaces"));
+    const toml::array* namedWorkspaces = workspacesNode != nullptr ? workspacesNode->as_array() : nullptr;
+    const std::optional<int> fixedWorkspaceCount = outputInt(output.name, "workspaces");
+
+    auto workspacesControl = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceXs * scale,
+    });
+    if (namedWorkspaces != nullptr) {
+      auto namedRow = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceXs * scale,
+      });
+      namedRow->addChild(makeBadge(
+          std::format("Named list · {}", namedWorkspaces->size()), colorSpecFromRole(ColorRole::Primary, 0.16F),
+          colorSpecFromRole(ColorRole::Primary), scale
+      ));
+      workspacesControl->addChild(std::move(namedRow));
+      workspacesControl->addChild(makeLabel(
+          "Named workspace lists are preserved and can be edited in the managed file or cleared with Reset.",
+          Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    } else {
+      auto workspaceRow = ui::row({
+          .align = FlexAlign::Center,
+          .wrap = true,
+          .gap = Style::spaceSm * scale,
+      });
+      workspaceRow->addChild(ui::segmented({
+          .options = std::vector<ui::SegmentedOption>{
+              {.label = "Dynamic"},
+              {.label = "Fixed"},
+          },
+          .selectedIndex = fixedWorkspaceCount.has_value() ? 1U : 0U,
+          .fontSize = Style::fontSizeCaption * scale,
+          .scale = scale,
+          .compact = true,
+          .onChange = [this, name = output.name, fixedWorkspaceCount](std::size_t index) {
+            if (index == 1) {
+              // Fixed counts cannot coexist with min_workspaces.
+              (void)m_store.remove(outputPath(name, "min_workspaces"));
+              setOutputInt(name, "workspaces", fixedWorkspaceCount.value_or(1));
+            } else {
+              setOutputString(name, "workspaces", "dynamic");
+            }
+          },
+      }));
+      if (fixedWorkspaceCount.has_value()) {
+        workspaceRow->addChild(ui::stepper({
+            .minValue = 1,
+            .maxValue = 64,
+            .step = 1,
+            .value = *fixedWorkspaceCount,
+            .scale = scale,
+            .width = 170.0F * scale,
+            .onValueCommitted = [this, name = output.name](int value) {
+              setOutputInt(name, "workspaces", value);
+            },
+        }));
+      }
+      workspacesControl->addChild(std::move(workspaceRow));
+    }
+    addRow("Workspaces", std::move(workspacesControl));
+
+    if (namedWorkspaces == nullptr && !fixedWorkspaceCount.has_value()) {
+      auto minWorkspacesRow = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceXs * scale,
+      });
+      minWorkspacesRow->addChild(ui::stepper({
+          .minValue = 1,
+          .maxValue = 64,
+          .step = 1,
+          .value = std::clamp(outputInt(output.name, "min_workspaces").value_or(1), 1, 64),
+          .scale = scale,
+          .width = 170.0F * scale,
+          .onValueCommitted = [this, name = output.name](int value) {
+            if (value <= 1) {
+              (void)m_store.remove(outputPath(name, "min_workspaces"));
+              m_applyNotice.clear();
+              m_applyNoticeError = false;
+              requestRebuild();
+            } else {
+              setOutputInt(name, "min_workspaces", value);
+            }
+          },
+      }));
+      addRow("Min workspaces", std::move(minWorkspacesRow));
+    }
 
     // VRR policy.
     const std::string effectiveVrr = outputString(output.name, "vrr").value_or("");

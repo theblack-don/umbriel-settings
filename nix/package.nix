@@ -28,6 +28,21 @@
 
 let
   version = lib.fileContents ../VERSION;
+  root = ../.;
+  # Path flakes copy the worktree; drop root-level dev artifacts only.
+  src = lib.cleanSourceWith {
+    src = root;
+    filter =
+      path: type:
+      let
+        pathString = toString path;
+        name = baseNameOf pathString;
+        atRoot = dirOf pathString == toString root;
+      in
+      lib.cleanSourceFilter path type
+      && !(atRoot && type == "directory" && (name == "build" || lib.hasPrefix "build-" name))
+      && !(atRoot && (name == "result" || lib.hasPrefix "result-" name));
+  };
   # Noctalia's UI library needs a recent stb_image_resize2.h. Keep the same
   # revision Noctalia 5.6.0 builds against.
   stb' = stb.overrideAttrs (_: {
@@ -44,7 +59,7 @@ stdenv.mkDerivation {
   pname = "umbriel-settings";
   inherit version;
 
-  src = lib.cleanSource ../.;
+  inherit src;
 
   nativeBuildInputs = [
     meson

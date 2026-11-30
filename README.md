@@ -82,6 +82,7 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 - Enable/disable each output
 - Select an advertised mode
 - Set scale, transform, position, and VRR policy
+- Set the workspace inventory (dynamic or a fixed count) and the minimum dynamic workspace count; named workspace lists stay file-managed
 - Advanced: HDR, bit depth, direct scanout, tearing, and focus at startup
 - A scaled arrangement viewport with draggable monitor rectangles; positions snap when edges align
 - Output sections are written as `[output.<connector>]` overrides
