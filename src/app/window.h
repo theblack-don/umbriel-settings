@@ -1,0 +1,190 @@
+#pragma once
+
+#include "app/assets.h"
+#include "core/keybinds.h"
+#include "core/settings_store.h"
+#include "core/umbriel.h"
+#include "render/animation/animation_manager.h"
+#include "render/scene/input_dispatcher.h"
+#include "ui/controls/scroll_view.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class AnimationManager;
+class Box;
+class Flex;
+class Input;
+class Node;
+class RenderContext;
+class Renderer;
+class ShortcutsInhibit;
+class ToplevelSurface;
+class WaylandConnection;
+struct KeyboardEvent;
+struct PointerEvent;
+struct wl_surface;
+struct zwp_keyboard_shortcuts_inhibitor_v1;
+
+class SettingsWindow {
+public:
+  SettingsWindow();
+  ~SettingsWindow();
+
+  SettingsWindow(const SettingsWindow&) = delete;
+  SettingsWindow& operator=(const SettingsWindow&) = delete;
+
+  bool initialize(
+      WaylandConnection& wayland, RenderContext& renderContext, float uiScale, umbriel::State state,
+      app::AssetPaths assets, ShortcutsInhibit* shortcuts, std::string initialPage = "overview"
+  );
+
+  void close();
+  void setOnClose(std::function<void()> callback);
+
+  [[nodiscard]] bool ownsKeyboardSurface(wl_surface* surface) const noexcept;
+  [[nodiscard]] bool onPointerEvent(const PointerEvent& event);
+  void onKeyboardEvent(const KeyboardEvent& event);
+
+  [[nodiscard]] wl_surface* wlSurface() const noexcept;
+
+private:
+  enum class Page {
+    Overview,
+    General,
+    Appearance,
+    Displays,
+    Input,
+    Keybinds,
+    Icons,
+    Cursors,
+    DefaultApps,
+    Advanced,
+  };
+
+  struct PageInfo {
+    std::string_view title;
+    std::string_view glyph;
+    std::string_view description;
+    std::string_view milestone;
+    std::string_view keywords;
+  };
+
+  [[nodiscard]] static const PageInfo& pageInfo(Page page);
+  [[nodiscard]] static const std::array<Page, 10>& allPages();
+  [[nodiscard]] static Page pageFromId(std::string_view id);
+
+  void destroyWindow();
+  void prepareFrame(bool needsUpdate, bool needsLayout);
+  void buildScene(float width, float height);
+  void resizeSceneChrome(float width, float height);
+  void requestRebuild();
+  void rebuildContent(Renderer& renderer);
+
+  [[nodiscard]] std::unique_ptr<Node> buildHeader(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildFilterRow(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildSidebar(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildContent(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildOverview(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildGeneralPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildKeybindsPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildDisplaysPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildDisplayArrangement(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildPlaceholderPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildSearchResults(float scale);
+  [[nodiscard]] bool pageMatchesSearch(const PageInfo& info) const;
+  void selectPage(Page page, bool clearSearch);
+
+  [[nodiscard]] umbriel::General generalValues() const;
+  [[nodiscard]] bool effectiveGeneralBool(std::string_view path, bool fallback) const;
+  [[nodiscard]] std::optional<std::string> effectiveModKey() const;
+  void setGeneralBool(std::string_view path, bool value);
+  void setModKey(std::string_view value);
+  void resetGeneralPage();
+  void applyChanges();
+  void discardChanges();
+
+  void addGeneralToggle(
+      Flex& parent, std::string_view path, std::string_view title, std::string_view description,
+      bool value, float scale
+  );
+  void addGeneralNotice(Flex& parent, float scale);
+
+  void reloadKeybinds();
+  void setKeybindRecording(bool recording);
+  void addKeybind();
+  void commitKeybindAction(std::string_view chord, std::string_view action);
+  void commitKeybindChord(const keybinds::Binding& binding, std::string_view newChord);
+  void deleteKeybind(std::string_view chord);
+  void addKeybindNotice(Flex& parent, float scale);
+
+  [[nodiscard]] std::string outputPath(std::string_view output, std::string_view key) const;
+  [[nodiscard]] bool outputOverridden(std::string_view output, std::string_view key) const;
+  [[nodiscard]] bool outputBool(std::string_view output, std::string_view key, bool fallback) const;
+  [[nodiscard]] double outputDouble(std::string_view output, std::string_view key, double fallback) const;
+  [[nodiscard]] std::optional<std::string> outputString(std::string_view output, std::string_view key) const;
+  [[nodiscard]] std::optional<int> outputInt(std::string_view output, std::string_view key) const;
+  [[nodiscard]] std::pair<int, int> outputPosition(const umbriel::Output& output) const;
+  void setOutputBool(std::string_view output, std::string_view key, bool value);
+  void setOutputDouble(std::string_view output, std::string_view key, double value);
+  void setOutputString(std::string_view output, std::string_view key, std::string_view value);
+  void setOutputInt(std::string_view output, std::string_view key, int value);
+  void setOutputPosition(std::string_view output, int x, int y);
+  void resetOutput(std::string_view output);
+  void resetDisplaysPage();
+  void refreshEnvironment();
+
+  WaylandConnection* m_wayland = nullptr;
+  RenderContext* m_renderContext = nullptr;
+  umbriel::State m_state;
+  app::AssetPaths m_assets;
+  float m_uiScale = 1.0F;
+
+  std::unique_ptr<ToplevelSurface> m_surface;
+  std::unique_ptr<Node> m_sceneRoot;
+  InputDispatcher m_inputDispatcher;
+  AnimationManager m_animations;
+  Box* m_background = nullptr;
+  Flex* m_mainContainer = nullptr;
+  Flex* m_pageContainer = nullptr;
+  Input* m_searchInput = nullptr;
+  ScrollViewState m_sidebarScrollState;
+  ScrollViewState m_contentScrollState;
+
+  settings::Store m_store;
+  std::string m_storeError;
+  std::string m_applyNotice;
+  bool m_applyNoticeError = false;
+
+  ShortcutsInhibit* m_shortcuts = nullptr;
+  zwp_keyboard_shortcuts_inhibitor_v1* m_shortcutInhibitor = nullptr;
+  keybinds::State m_keybinds;
+  std::string m_keybindNotice;
+  bool m_keybindNoticeError = false;
+  int m_keybindRecordingCount = 0;
+  std::optional<KeyChord> m_newKeybindChord;
+  std::string m_newKeybindAction;
+  std::string m_editingKeybindChord;
+  std::string m_editingKeybindAction;
+  Input* m_keybindActionInput = nullptr;
+  Input* m_keybindEditInput = nullptr;
+  std::string m_keybindModKey;
+
+  Page m_activePage = Page::Overview;
+  std::string m_searchQuery;
+  bool m_showAdvanced = false;
+  bool m_keybindManagedOnly = false;
+  std::string m_selectedOutput;
+  bool m_pointerInside = false;
+  bool m_rebuildRequested = false;
+  bool m_focusSearchOnRebuild = false;
+  float m_lastWidth = 0.0F;
+  float m_lastHeight = 0.0F;
+  std::function<void()> m_onClose;
+};

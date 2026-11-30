@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Umbriel Settings
+Comment=Configure the Umbriel compositor and desktop settings.
+Exec=umbriel-settings
+Icon=umbriel-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupNotify=false

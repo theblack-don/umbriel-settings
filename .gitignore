@@ -1,0 +1,8 @@
+build*/
+result
+result-*
+compile_commands.json
+.direnv/
+.cache/
+outputs/
+*.log
