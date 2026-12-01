@@ -2,7 +2,7 @@
 
 A standalone settings application for the [Umbriel](https://github.com/noctalia-dev/umbriel) Wayland compositor, built with the same C++ UI framework as Noctalia Settings.
 
-> **Status: M4 complete.** General, Appearance, Input, Layout & Workspaces, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are live. Hot Corners provides four delayed corner actions, and Autostart edits the managed startup command list that replaces the inherited list. M5/polish is next. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
+> **Status: M5 complete.** General, Appearance, Input, Layout & Workspaces, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are live. M5 polish covers truthful workspace/cursor/autostart states, Advanced counts and search, managed-store recovery, partial-apply disclosure, consistent Noctalia-style heroes, Hot Corners search, Keybinds and Displays bottom actions, and preserved scroll/caret behavior. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
 
 ## What is here
 
@@ -11,6 +11,17 @@ A standalone settings application for the [Umbriel](https://github.com/noctalia-
 - `assets/` — app icon and desktop entry
 - `nix/` — Nix package and development shell
 - `build-nix.sh` — builds and installs through the user's Nix profile
+
+## Search
+
+- Content-search pages filter their own rows and cards; their search placeholder names the page, such as `Search hot corners…`.
+- Other pages use `Search pages…` and filter the sidebar page list.
+- Search text and caret position are preserved across rebuilds. IME preedit composition is not preserved.
+
+## Page layout
+
+- Pages use a uniform card hero: a Primary glyph tile, the page title with a Live badge, and the page description.
+- Long settings pages end with an Apply/Discard footer. Displays keeps Reset Displays in its Summary card and does not duplicate it in the footer.
 
 ## Build and install with Nix
 
@@ -37,6 +48,8 @@ meson compile -C build
 ```
 
 `nix develop` sets `UMBRIEL_SETTINGS_ASSETS_DIR` and `UMBRIEL_SETTINGS_LIBRARY_ASSETS_DIR` so the source tree runs without installation.
+
+Tests run inside the development shell: configure with `meson setup build -Dtests=enabled --reconfigure` and run `meson test -C build --print-errorlogs`. The Nix package intentionally keeps tests disabled.
 
 ## Managed configuration contract
 
@@ -69,8 +82,8 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 - Reads option metadata from `umbriel config schema --json` and effective values from `umbriel config get appearance --json`.
 - Curated sections: Window frame, Blur, Shadow, Title bar, and Tab bar.
 - Supports booleans, integers, floats, enums, strings, and string arrays. Float sliders stage on drag end; string arrays preserve order and use suggested title-bar buttons.
-- Managed values are written sparsely to `umbriel-settings.toml`. Rows show Managed, Pending reset, Not active, Inherited, Default, or Unset state.
-- **Not active** is detected only from the saved managed file versus effective values; staged edits do not briefly flip the badge.
+- Managed values are written sparsely to `umbriel-settings.toml`. Rows show Managed, Pending reset, Not active, Staged, Inherited, Default, or Unset state.
+- **Not active** compares the saved managed file with effective values. Shadowed saved values stay Not active while a new edit is staged, and pending managed edits also carry a **Staged** badge.
 - Search filters rows and sections by label, path, or description.
 - **Reset Page** removes only `appearance.*` leaves from the managed file. Theme-owned `colors.*` values are never edited.
 - **Apply** uses the normal validated publish/reload flow and refreshes the effective Appearance snapshot and saved baseline afterward.
@@ -85,7 +98,7 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 - Strings submit on Enter or focus loss; empty input returns to the device default. Acceleration profiles accept `flat`, `adaptive`, or a custom curve.
 - Float arrays accept comma or space separated numbers and report malformed input without staging it.
 - Touchpad scroll factor has a dedicated Default / Uniform / Per-axis control. Per-axis writes a table with `horizontal` and `vertical`.
-- Rows show Managed, Pending reset, Not active, Inherited, Default, or Unset state, and search filters by label, path, or description.
+- Rows show Managed, Pending reset, Not active, Staged, Inherited, Default, or Unset state, and search filters by label, path, or description.
 - Cursor theme and size stay on the Cursors page. Per-device `[[input.device]]` rules are reported but remain file-managed.
 - **Reset Page** removes `input.*` leaves while keeping `input.cursor.theme`, `input.cursor.size`, and per-device rules.
 - **Apply** uses the normal validated publish/reload flow and refreshes the effective Input snapshot and saved baseline afterward.
@@ -125,7 +138,8 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 - Each corner has an enabled toggle, a delay in milliseconds, and an action string.
 - Actions accept the same Umbriel action syntax as keybinds, including `spawn <command>`.
 - Disabled corners do nothing, and an empty action is ignored even when the corner is enabled.
-- Rows show Managed, Pending reset, Not active, Inherited, Default, or Unset state with individual Reset buttons.
+- Rows show Managed, Pending reset, Not active, Staged, Inherited, Default, or Unset state with individual Reset buttons.
+- The search field filters corner cards and rows by corner title, label, path, or description.
 - **Reset Page** removes managed `hot_corners.*` keys.
 
 ## Autostart page
@@ -141,6 +155,8 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 ## Keybinds page
 
 `umbriel-settings --page keybinds` opens the keybind editor.
+
+A bottom Apply/Discard footer mirrors the other long pages; the top filter actions remain available.
 
 - It reads the effective map from `umbriel config get keybinds --json`, which already merges `config.toml` with every include.
 - Bindings are grouped by Umbriel’s action categories and show inherited vs. managed state.
@@ -163,7 +179,8 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 - Advanced: HDR, bit depth, direct scanout, tearing, and focus at startup
 - A scaled arrangement viewport with draggable monitor rectangles; positions snap when edges align
 - Output sections are written as `[output.<connector>]` overrides
-- Reset an individual output or all display overrides
+- Reset an individual output or all display overrides; Reset Displays stays in the Summary card
+- A bottom Apply/Discard footer matches the other long pages
 - Refresh re-reads the live output state
 
 Live output-management preview is still later work; dragging updates the managed position values and the normal validated config reload applies them.

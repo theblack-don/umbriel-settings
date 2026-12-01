@@ -1,6 +1,7 @@
 #include "core/schema_meta.h"
 
 #include <cctype>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -409,6 +410,26 @@ namespace {
           .description = "Umbriel action or spawn command for the bottom-right corner."}},
     };
     return kMeta;
+  }
+
+  bool containsInsensitive(std::string_view haystack, std::string_view needle) {
+    if (needle.empty()) {
+      return true;
+    }
+    const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+    for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+      bool match = true;
+      for (std::size_t j = 0; j < needle.size(); ++j) {
+        if (lower(haystack[i + j]) != lower(needle[j])) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        return true;
+      }
+    }
+    return false;
   }
 
   std::string titleCase(std::string_view text) {
@@ -880,6 +901,47 @@ namespace schema_meta {
     const auto [it, inserted] = fallback.try_emplace(std::string(section), titleCase(section));
     (void)inserted;
     return it->second;
+  }
+
+  SchemaCounts schemaCounts(const schema::Catalog& catalog) {
+    SchemaCounts counts;
+    counts.totalOptions = catalog.options.size();
+    std::set<std::string> sections;
+    for (const schema::Option& option : catalog.options) {
+      if (schema::isContainer(option.kind)) {
+        ++counts.containers;
+      } else if (schema::isPlaceholderPath(option.path)) {
+        ++counts.fileManagedPaths;
+      } else if (isEditableKind(option.kind) && !readOnlyReason(option.path, option.kind).has_value()) {
+        ++counts.editableLeaves;
+      } else {
+        ++counts.readOnlyLeaves;
+      }
+      const std::size_t dot = option.path.find('.');
+      std::string section(option.path.substr(0, dot));
+      if (section.ends_with("[]")) {
+        section.resize(section.size() - 2);
+      }
+      if (!section.empty()) {
+        sections.insert(std::move(section));
+      }
+    }
+    counts.sections = sections.size();
+    return counts;
+  }
+
+  bool matchesAdvancedQuery(
+      std::string_view query, std::string_view section, const schema::Option& option
+  ) {
+    if (query.empty()) {
+      return true;
+    }
+    if (containsInsensitive(sectionTitle(section), query) || containsInsensitive(section, query)) {
+      return true;
+    }
+    const FieldMeta meta = fieldMeta(option.path);
+    return containsInsensitive(meta.label, query) || containsInsensitive(option.path, query)
+        || containsInsensitive(meta.description, query);
   }
 
 } // namespace schema_meta

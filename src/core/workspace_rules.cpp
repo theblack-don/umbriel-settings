@@ -98,11 +98,21 @@ namespace workspace_rules {
 
   State load(const settings::Store& store) {
     State state;
-    if (const toml::array* array = store.getArray("workspace")) {
-      for (const toml::node& entry : *array) {
-        if (entry.is_table()) {
-          state.managed.push_back(schema_values::tomlToJson(entry));
+    const auto readRules = [](const settings::Store& source, std::vector<nlohmann::json>& output) {
+      if (const toml::array* array = source.getArray("workspace")) {
+        for (const toml::node& entry : *array) {
+          if (entry.is_table()) {
+            output.push_back(schema_values::tomlToJson(entry));
+          }
         }
+      }
+    };
+    readRules(store, state.managed);
+
+    if (!store.path().empty()) {
+      settings::Store saved(store.path());
+      if (saved.load()) {
+        readRules(saved, state.savedManaged);
       }
     }
 
@@ -156,6 +166,34 @@ namespace workspace_rules {
     return std::ranges::any_of(state.managed, [&key](const nlohmann::json& rule) {
       return selectorKey(rule) == key;
     });
+  }
+
+  bool isSavedManaged(const State& state, const nlohmann::json& effectiveRule) {
+    const std::string key = selectorKey(effectiveRule);
+    if (key.empty()) {
+      return false;
+    }
+    return std::ranges::any_of(state.savedManaged, [&key](const nlohmann::json& rule) {
+      return selectorKey(rule) == key;
+    });
+  }
+
+  std::vector<std::string> validationSelectorKeys(const State& state) {
+    std::vector<std::string> keys;
+    const auto add = [&keys](const std::string& key) {
+      if (!key.empty() && std::ranges::find(keys, key) == keys.end()) {
+        keys.push_back(key);
+      }
+    };
+    for (const nlohmann::json& rule : state.effective) {
+      if (!isSavedManaged(state, rule)) {
+        add(selectorKey(rule));
+      }
+    }
+    for (const nlohmann::json& rule : state.managed) {
+      add(selectorKey(rule));
+    }
+    return keys;
   }
 
   toml::table jsonToToml(const nlohmann::json& value) {

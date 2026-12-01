@@ -712,6 +712,50 @@ namespace {
     );
   }
 
+  void testCursorEffective(const std::filesystem::path& root) {
+    std::string error;
+    settings::Store saved(root / "cursor-effective-saved.toml");
+    expect(saved.load(&error), "saved cursor store loads");
+    saved.setString("input.cursor.theme", "Adwaita");
+    saved.setInt("input.cursor.size", 32);
+    expect(saved.save(&error), "saved cursor store saves");
+
+    settings::Store staged(root / "cursor-effective-staged.toml");
+    expect(staged.load(&error), "staged cursor store loads");
+    staged.setString("input.cursor.theme", "Adwaita");
+    staged.setInt("input.cursor.size", 32);
+
+    umbriel::State state;
+    state.cursor = umbriel::Cursor{.theme = "Breeze", .size = 24};
+
+    const cursors::Effective effective = cursors::effective(staged, state, &saved);
+    expect(effective.liveKnown, "live cursor is known");
+    expect(effective.liveTheme == "Breeze", "live cursor theme ignores the managed store");
+    expect(effective.liveSize == 24, "live cursor size ignores the managed store");
+    expect(effective.liveThemeSource == "Umbriel", "live cursor theme source is Umbriel");
+    expect(effective.liveSizeSource == "Umbriel", "live cursor size source is Umbriel");
+    expect(effective.theme == "Adwaita" && effective.themeSource == "Managed",
+           "selected cursor baseline stays managed-store-first");
+    expect(effective.themeShadowed, "saved cursor theme is shadowed by the live value");
+    expect(effective.sizeShadowed, "saved cursor size is shadowed by the live value");
+
+    settings::Store sameSaved(root / "cursor-effective-same.toml");
+    expect(sameSaved.load(&error), "same saved cursor store loads");
+    sameSaved.setString("input.cursor.theme", "Breeze");
+    sameSaved.setInt("input.cursor.size", 24);
+    expect(sameSaved.save(&error), "same saved cursor store saves");
+    settings::Store emptyStaged(root / "cursor-effective-empty.toml");
+    expect(emptyStaged.load(&error), "empty staged cursor store loads");
+    const cursors::Effective same = cursors::effective(emptyStaged, state, &sameSaved);
+    expect(!same.themeShadowed && !same.sizeShadowed, "matching saved cursor values are not shadowed");
+    expect(same.theme == "Breeze" && same.size == 24, "unmanaged cursor baseline follows the live value");
+
+    umbriel::State unknownState;
+    const cursors::Effective unknown = cursors::effective(emptyStaged, unknownState, &saved);
+    expect(!unknown.liveKnown, "live cursor is unknown without Umbriel cursor state");
+    expect(!unknown.themeShadowed && !unknown.sizeShadowed, "unknown live cursor makes no shadow claim");
+  }
+
   void testCursorStore(const std::filesystem::path& root) {
     cursors::Draft draft;
     draft.loadedTheme = "Loaded";
@@ -1121,6 +1165,7 @@ int main() {
   testIconEdits(root);
   testCursorThemes(root);
   testXcursorLoad(root);
+  testCursorEffective(root);
   testCursorEdits(root);
   testCursorStore(root);
   testDesktopEntry(root);

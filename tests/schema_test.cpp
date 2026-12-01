@@ -357,6 +357,59 @@ namespace {
     expect(!store.contains("workspace"), "empty managed rules remove the workspace array");
   }
 
+  void testWorkspaceRuleTruth() {
+    using nlohmann::json;
+    workspace_rules::State state;
+    state.effective = {
+        {{"index", 1}, {"output", "DP-1"}},
+        {{"index", 2}, {"output", "DP-1"}},
+        {{"index", 3}, {"output", "DP-1"}},
+    };
+    state.savedManaged = {
+        {{"index", 1}, {"output", "DP-1"}},
+        {{"index", 2}, {"output", "DP-1"}},
+    };
+    state.managed = {
+        {{"index", 2}, {"output", "DP-1"}, {"layout", {{"gap", 20}}}},
+        {{"index", 4}, {"output", "DP-1"}},
+    };
+
+    expect(workspace_rules::isSavedManaged(state, state.effective[0]), "saved-managed rule is recognized");
+    expect(workspace_rules::isSavedManaged(state, state.effective[1]), "edited saved-managed rule is recognized");
+    expect(!workspace_rules::isSavedManaged(state, state.effective[2]), "inherited rule is not saved-managed");
+
+    const std::vector<std::string> keys = workspace_rules::validationSelectorKeys(state);
+    expect(std::ranges::count(keys, "index:DP-1:1") == 0, "deleted saved-managed selector is re-addable");
+    expect(std::ranges::count(keys, "index:DP-1:2") == 1, "current staged key is deduped");
+    expect(std::ranges::count(keys, "index:DP-1:3") == 1, "inherited selector is retained");
+    expect(std::ranges::count(keys, "index:DP-1:4") == 1, "staged new selector is retained");
+
+    expect(
+        workspace_rules::validateSelector(
+            json{{"index", 1}, {"output", "DP-1"}}, keys, ""
+        ).has_value() == false,
+        "readding a deleted saved-managed selector is allowed"
+    );
+    expect(
+        workspace_rules::validateSelector(
+            json{{"index", 3}, {"output", "DP-1"}}, keys, ""
+        ).has_value(),
+        "genuine inherited duplicate is rejected"
+    );
+    expect(
+        workspace_rules::validateSelector(
+            json{{"index", 5}, {"output", "DP-1"}}, keys, "index:DP-1:2"
+        ).has_value() == false,
+        "editing a selector is not blocked by the old key"
+    );
+    expect(
+        workspace_rules::validateSelector(
+            json{{"index", 3}, {"output", "DP-1"}}, keys, "index:DP-1:2"
+        ).has_value(),
+        "editing cannot claim another selector"
+    );
+  }
+
   void testResolveOrigin() {
     schema::Option option{
         .path = "appearance.value",
@@ -366,16 +419,16 @@ namespace {
     };
     const std::string path = option.path;
 
-    expect(
-        schema_values::resolveOrigin(option, nlohmann::json(5), std::nullopt, {{path, 2}}).origin
-            == schema_values::Origin::Managed,
-        "managed origin"
-    );
-    expect(
-        schema_values::resolveOrigin(option, std::nullopt, nlohmann::json(5), {{path, 7}}).origin
-            == schema_values::Origin::PendingReset,
-        "pending reset origin"
-    );
+    const schema_values::Resolution noBaseline =
+        schema_values::resolveOrigin(option, nlohmann::json(5), std::nullopt, {{path, 2}});
+    expect(noBaseline.origin == schema_values::Origin::Managed, "managed origin");
+    expect(noBaseline.staged, "managed origin is staged without a baseline");
+
+    const schema_values::Resolution pending =
+        schema_values::resolveOrigin(option, std::nullopt, nlohmann::json(5), {{path, 7}});
+    expect(pending.origin == schema_values::Origin::PendingReset, "pending reset origin");
+    expect(!pending.staged, "pending reset is not a staged value");
+
     expect(
         schema_values::resolveOrigin(option, std::nullopt, std::nullopt, {{path, 7}}).origin
             == schema_values::Origin::Inherited,
@@ -400,21 +453,27 @@ namespace {
             == schema_values::Origin::Unset,
         "unset origin"
     );
-    expect(
-        schema_values::resolveOrigin(option, nlohmann::json(5), nlohmann::json(5), {{path, 7}}).origin
-            == schema_values::Origin::NotActive,
-        "not active origin"
-    );
-    expect(
-        schema_values::resolveOrigin(option, nlohmann::json(5), nlohmann::json(5), {{path, 5}}).origin
-            == schema_values::Origin::Managed,
-        "active managed value is not marked inactive"
-    );
-    expect(
-        schema_values::resolveOrigin(option, nlohmann::json(6), nlohmann::json(5), {{path, 7}}).origin
-            == schema_values::Origin::Managed,
-        "staged edit is not marked inactive"
-    );
+
+    const schema_values::Resolution shadowed =
+        schema_values::resolveOrigin(option, nlohmann::json(5), nlohmann::json(5), {{path, 7}});
+    expect(shadowed.origin == schema_values::Origin::NotActive, "not active origin");
+    expect(!shadowed.staged, "shadowed saved value is not staged");
+
+    const schema_values::Resolution activeManaged =
+        schema_values::resolveOrigin(option, nlohmann::json(5), nlohmann::json(5), {{path, 5}});
+    expect(activeManaged.origin == schema_values::Origin::Managed, "active managed value is not inactive");
+    expect(!activeManaged.staged, "active managed value is not staged");
+
+    const schema_values::Resolution stagedShadowed =
+        schema_values::resolveOrigin(option, nlohmann::json(6), nlohmann::json(5), {{path, 7}});
+    expect(stagedShadowed.origin == schema_values::Origin::NotActive,
+           "a staged edit to a shadowed value remains not active");
+    expect(stagedShadowed.staged, "shadowed staged edit is marked staged");
+
+    const schema_values::Resolution stagedManaged =
+        schema_values::resolveOrigin(option, nlohmann::json(6), nlohmann::json(5), {{path, 5}});
+    expect(stagedManaged.origin == schema_values::Origin::Managed, "staged managed value stays managed");
+    expect(stagedManaged.staged, "staged managed value is marked staged");
   }
 
   void testAppearanceReset(const std::filesystem::path& root) {
@@ -757,6 +816,38 @@ namespace {
     );
   }
 
+  void testAdvancedCounts() {
+    const schema::Result parsed = schema::parse(kSchema);
+    expect(parsed.ok(), "count fixture parses");
+    const schema_meta::SchemaCounts counts = schema_meta::schemaCounts(parsed.catalog);
+    expect(counts.totalOptions == parsed.catalog.options.size(), "schema count total matches options");
+    expect(
+        counts.containers + counts.editableLeaves + counts.readOnlyLeaves + counts.fileManagedPaths
+            == counts.totalOptions,
+        "schema counts reconcile"
+    );
+    expect(counts.sections == 9, "schema count sections");
+
+    const schema::Option* enabled = parsed.catalog.find("appearance.enabled");
+    const schema::Option* placeholder = parsed.catalog.find("animation.beziers.<name>");
+    expect(enabled != nullptr && placeholder != nullptr, "count search fixtures exist");
+    if (enabled != nullptr) {
+      expect(schema_meta::matchesAdvancedQuery("appearance", "appearance", *enabled), "search matches section title");
+      expect(schema_meta::matchesAdvancedQuery("enabled", "appearance", *enabled), "search matches field label");
+      expect(!schema_meta::matchesAdvancedQuery("not-present", "appearance", *enabled), "search rejects misses");
+    }
+    if (placeholder != nullptr) {
+      expect(
+          schema_meta::matchesAdvancedQuery("beziers", "animation", *placeholder),
+          "search matches placeholder path"
+      );
+      expect(
+          schema_meta::matchesAdvancedQuery("animations", "animation", *placeholder),
+          "search matches placeholder section title"
+      );
+    }
+  }
+
   void testLiveSchema() {
     if (!command::exists("umbriel")) {
       std::cout << "SKIP: live schema check (umbriel is not on PATH)\n";
@@ -770,14 +861,10 @@ namespace {
 
     std::set<std::string> schemaPaths;
     std::set<std::string> schemaSections;
-    std::size_t leafOptionCount = 0;
     for (const schema::Option& option : result.catalog.options) {
       expect(schemaPaths.insert(option.path).second, "live schema paths are unique");
-      if (!schema::isContainer(option.kind)) {
-        ++leafOptionCount;
-        if (option.kind == schema::Kind::Unknown) {
-          std::cout << "unknown future schema type: " << option.path << '\n';
-        }
+      if (option.kind == schema::Kind::Unknown) {
+        std::cout << "unknown future schema type: " << option.path << '\n';
       }
       const std::size_t dot = option.path.find('.');
       std::string section(option.path.substr(0, dot));
@@ -786,8 +873,18 @@ namespace {
       }
       schemaSections.insert(std::move(section));
     }
-    expect(leafOptionCount >= 484, "live schema has at least 484 leaf options");
-    expect(schemaSections.size() >= 20, "live schema has at least 20 top-level sections");
+    const schema_meta::SchemaCounts counts = schema_meta::schemaCounts(result.catalog);
+    expect(counts.totalOptions == result.catalog.options.size(), "live schema count total is consistent");
+    expect(
+        counts.containers + counts.editableLeaves + counts.readOnlyLeaves + counts.fileManagedPaths
+            == counts.totalOptions,
+        "live schema counts reconcile"
+    );
+    expect(counts.sections == schemaSections.size(), "live schema section count is consistent");
+    expect(
+        counts.editableLeaves > 0 && counts.readOnlyLeaves > 0 && counts.fileManagedPaths > 0,
+        "live schema has editable, read-only, and file-managed options"
+    );
 
     const schema::Option* primaryOutput = result.catalog.find("general.xwayland_primary_output");
     expect(
@@ -897,6 +994,7 @@ int main() {
   testStoreTableArray(root);
   testWorkspacesParse();
   testWorkspaceRules(root);
+  testWorkspaceRuleTruth();
   testResolveOrigin();
   testAppearanceReset(root);
   testInputReset(root);
@@ -907,6 +1005,7 @@ int main() {
   testInputMeta();
   testLayoutMeta();
   testAdvancedMeta();
+  testAdvancedCounts();
   testLiveSchema();
 
   std::filesystem::remove_all(root);

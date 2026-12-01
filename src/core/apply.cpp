@@ -191,6 +191,7 @@ namespace settings {
       result.error = "Configuration validated, but the managed settings file could not be written: " + error;
       return result;
     }
+    result.managedWritten = true;
 
     bool includeChanged = false;
     if (!config_edit::ensureOptionalInclude(configPath, kManagedFileName, includeChanged, error)) {
@@ -202,6 +203,7 @@ namespace settings {
     if (reloadConfig) {
       const command::Result reload = command::run({"umbriel", "msg", "config-reload"}, std::chrono::seconds(10));
       if (!reload.ok()) {
+        result.reloadFailed = true;
         result.error = "Settings were saved, but Umbriel could not reload: " + trim(reload.err);
         return result;
       }

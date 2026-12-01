@@ -101,9 +101,105 @@ namespace cursors {
     resetAll = false;
   }
 
-  Effective effective(const settings::Store& store, const umbriel::State& state) {
+  Effective effective(
+      const settings::Store& store, const umbriel::State& state, const settings::Store* saved
+  ) {
     Effective result;
 
+    // Live values never consult the managed store: they describe what the
+    // desktop is actually using right now.
+    bool liveThemeFound = false;
+    if (state.cursor.has_value() && !state.cursor->theme.empty()) {
+      result.liveTheme = state.cursor->theme;
+      result.liveThemeSource = "Umbriel";
+      liveThemeFound = true;
+    }
+    if (!liveThemeFound) {
+      if (const char* env = std::getenv("XCURSOR_THEME"); env != nullptr && env[0] != '\0') {
+        result.liveTheme = env;
+        result.liveThemeSource = "XCURSOR_THEME";
+        liveThemeFound = true;
+      }
+    }
+    if (!liveThemeFound) {
+      const gsettings::StringResult value = gsettings::readString(kSchema, kThemeKey);
+      if (value.ok && !value.value.empty()) {
+        result.liveTheme = value.value;
+        result.liveThemeSource = "GSettings";
+        liveThemeFound = true;
+      }
+    }
+    if (!liveThemeFound) {
+      if (const auto value = iniValue(gtkPath("gtk-3.0"), "Settings", "gtk-cursor-theme-name");
+          value.has_value() && !value->empty()) {
+        result.liveTheme = *value;
+        result.liveThemeSource = "GTK 3";
+        liveThemeFound = true;
+      }
+    }
+    if (!liveThemeFound) {
+      if (const auto value = iniValue(gtkPath("gtk-4.0"), "Settings", "gtk-cursor-theme-name");
+          value.has_value() && !value->empty()) {
+        result.liveTheme = *value;
+        result.liveThemeSource = "GTK 4";
+        liveThemeFound = true;
+      }
+    }
+    if (!liveThemeFound) {
+      result.liveThemeSource = "System default";
+    }
+
+    bool liveSizeFound = false;
+    if (state.cursor.has_value() && state.cursor->size > 0) {
+      result.liveSize = state.cursor->size;
+      result.liveSizeSource = "Umbriel";
+      liveSizeFound = true;
+    }
+    if (!liveSizeFound) {
+      if (const char* env = std::getenv("XCURSOR_SIZE"); env != nullptr && env[0] != '\0') {
+        if (const auto value = parseInt(env); value.has_value() && *value > 0) {
+          result.liveSize = *value;
+          result.liveSizeSource = "XCURSOR_SIZE";
+          liveSizeFound = true;
+        }
+      }
+    }
+    if (!liveSizeFound) {
+      const gsettings::IntResult value = gsettings::readInt(kSchema, kSizeKey);
+      if (value.ok && value.value > 0) {
+        result.liveSize = value.value;
+        result.liveSizeSource = "GSettings";
+        liveSizeFound = true;
+      }
+    }
+    if (!liveSizeFound) {
+      if (const auto value = iniValue(gtkPath("gtk-3.0"), "Settings", "gtk-cursor-theme-size");
+          value.has_value()) {
+        if (const auto size = parseInt(*value); size.has_value() && *size > 0) {
+          result.liveSize = *size;
+          result.liveSizeSource = "GTK 3";
+          liveSizeFound = true;
+        }
+      }
+    }
+    if (!liveSizeFound) {
+      if (const auto value = iniValue(gtkPath("gtk-4.0"), "Settings", "gtk-cursor-theme-size");
+          value.has_value()) {
+        if (const auto size = parseInt(*value); size.has_value() && *size > 0) {
+          result.liveSize = *size;
+          result.liveSizeSource = "GTK 4";
+          liveSizeFound = true;
+        }
+      }
+    }
+    if (!liveSizeFound) {
+      result.liveSize = 24;
+      result.liveSizeSource = "Default";
+    }
+    result.liveKnown = state.cursor.has_value();
+
+    // The selected/staged baseline keeps the managed-store-first precedence so
+    // syncCursorDraft remains stable.
     bool themeFound = false;
     if (const toml::node* node = store.get("input.cursor.theme"); node != nullptr) {
       if (const auto value = node->value<std::string>(); value.has_value() && !value->empty()) {
@@ -112,44 +208,9 @@ namespace cursors {
         themeFound = true;
       }
     }
-    if (!themeFound && state.cursor.has_value() && !state.cursor->theme.empty()) {
-      result.theme = state.cursor->theme;
-      result.themeSource = "Umbriel";
-      themeFound = true;
-    }
     if (!themeFound) {
-      if (const char* env = std::getenv("XCURSOR_THEME"); env != nullptr && env[0] != '\0') {
-        result.theme = env;
-        result.themeSource = "XCURSOR_THEME";
-        themeFound = true;
-      }
-    }
-    if (!themeFound) {
-      const gsettings::StringResult value = gsettings::readString(kSchema, kThemeKey);
-      if (value.ok && !value.value.empty()) {
-        result.theme = value.value;
-        result.themeSource = "GSettings";
-        themeFound = true;
-      }
-    }
-    if (!themeFound) {
-      if (const auto value = iniValue(gtkPath("gtk-3.0"), "Settings", "gtk-cursor-theme-name");
-          value.has_value() && !value->empty()) {
-        result.theme = *value;
-        result.themeSource = "GTK 3";
-        themeFound = true;
-      }
-    }
-    if (!themeFound) {
-      if (const auto value = iniValue(gtkPath("gtk-4.0"), "Settings", "gtk-cursor-theme-name");
-          value.has_value() && !value->empty()) {
-        result.theme = *value;
-        result.themeSource = "GTK 4";
-        themeFound = true;
-      }
-    }
-    if (!themeFound) {
-      result.themeSource = "System default";
+      result.theme = result.liveTheme;
+      result.themeSource = result.liveThemeSource;
     }
 
     bool sizeFound = false;
@@ -160,51 +221,24 @@ namespace cursors {
         sizeFound = true;
       }
     }
-    if (!sizeFound && state.cursor.has_value() && state.cursor->size > 0) {
-      result.size = state.cursor->size;
-      result.sizeSource = "Umbriel";
-      sizeFound = true;
-    }
     if (!sizeFound) {
-      if (const char* env = std::getenv("XCURSOR_SIZE"); env != nullptr && env[0] != '\0') {
-        if (const auto value = parseInt(env); value.has_value() && *value > 0) {
-          result.size = *value;
-          result.sizeSource = "XCURSOR_SIZE";
-          sizeFound = true;
+      result.size = result.liveSize;
+      result.sizeSource = result.liveSizeSource;
+    }
+
+    if (saved != nullptr && result.liveKnown) {
+      if (const toml::node* node = saved->get("input.cursor.theme"); node != nullptr) {
+        if (const auto value = node->value<std::string>(); value.has_value() && !value->empty()
+            && *value != result.liveTheme) {
+          result.themeShadowed = true;
         }
       }
-    }
-    if (!sizeFound) {
-      const gsettings::IntResult value = gsettings::readInt(kSchema, kSizeKey);
-      if (value.ok && value.value > 0) {
-        result.size = value.value;
-        result.sizeSource = "GSettings";
-        sizeFound = true;
-      }
-    }
-    if (!sizeFound) {
-      if (const auto value = iniValue(gtkPath("gtk-3.0"), "Settings", "gtk-cursor-theme-size");
-          value.has_value()) {
-        if (const auto size = parseInt(*value); size.has_value() && *size > 0) {
-          result.size = *size;
-          result.sizeSource = "GTK 3";
-          sizeFound = true;
+      if (const toml::node* node = saved->get("input.cursor.size"); node != nullptr) {
+        if (const auto value = node->value<int>(); value.has_value() && *value > 0
+            && *value != result.liveSize) {
+          result.sizeShadowed = true;
         }
       }
-    }
-    if (!sizeFound) {
-      if (const auto value = iniValue(gtkPath("gtk-4.0"), "Settings", "gtk-cursor-theme-size");
-          value.has_value()) {
-        if (const auto size = parseInt(*value); size.has_value() && *size > 0) {
-          result.size = *size;
-          result.sizeSource = "GTK 4";
-          sizeFound = true;
-        }
-      }
-    }
-    if (!sizeFound) {
-      result.size = 24;
-      result.sizeSource = "Default";
     }
     return result;
   }

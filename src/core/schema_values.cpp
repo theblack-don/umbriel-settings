@@ -138,13 +138,18 @@ namespace schema_values {
       const std::unordered_map<std::string, nlohmann::json>& effective
   ) {
     const auto effectiveValue = effective.find(option.path);
+    const bool effectiveExists = effectiveValue != effective.end();
+    const bool shadowed = baselineValue.has_value() && effectiveExists
+        && effectiveValue->second != *baselineValue;
+    const bool staged = storeValue.has_value()
+        && (!baselineValue.has_value() || *storeValue != *baselineValue);
 
-    if (baselineValue.has_value() && storeValue.has_value() && *storeValue == *baselineValue
-        && effectiveValue != effective.end() && effectiveValue->second != *baselineValue) {
+    if (shadowed && storeValue.has_value()) {
       return {
           .origin = Origin::NotActive,
           .value = *storeValue,
           .hasValue = true,
+          .staged = staged,
       };
     }
     if (storeValue.has_value()) {
@@ -152,10 +157,11 @@ namespace schema_values {
           .origin = Origin::Managed,
           .value = *storeValue,
           .hasValue = true,
+          .staged = staged,
       };
     }
     if (baselineValue.has_value()) {
-      if (effectiveValue != effective.end()) {
+      if (effectiveExists) {
         return {
             .origin = Origin::PendingReset,
             .value = effectiveValue->second,
@@ -175,7 +181,7 @@ namespace schema_values {
           .hasValue = false,
       };
     }
-    if (effectiveValue != effective.end()) {
+    if (effectiveExists) {
       const bool isDefault = option.hasDefault && effectiveValue->second == option.defaultValue;
       return {
           .origin = isDefault ? Origin::Default : Origin::Inherited,

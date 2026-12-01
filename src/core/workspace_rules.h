@@ -15,6 +15,7 @@ namespace workspace_rules {
   struct State {
     std::vector<nlohmann::json> effective;
     std::vector<nlohmann::json> managed;
+    std::vector<nlohmann::json> savedManaged;
     std::string error;
 
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
@@ -25,6 +26,8 @@ namespace workspace_rules {
 
   [[nodiscard]] std::string selectorKey(const nlohmann::json& rule);
   [[nodiscard]] bool isManaged(const State& state, const nlohmann::json& effectiveRule);
+  [[nodiscard]] bool isSavedManaged(const State& state, const nlohmann::json& effectiveRule);
+  [[nodiscard]] std::vector<std::string> validationSelectorKeys(const State& state);
 
   [[nodiscard]] toml::table jsonToToml(const nlohmann::json& value);
   [[nodiscard]] std::vector<toml::table> toTomlTables(const std::vector<nlohmann::json>& rules);

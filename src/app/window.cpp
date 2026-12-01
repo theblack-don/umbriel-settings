@@ -228,6 +228,113 @@ namespace {
     );
   }
 
+  std::unique_ptr<Flex> buildPageHero(
+      std::string_view glyph, std::string_view title, std::string_view description, float scale
+  ) {
+    auto hero = ui::column({
+        .align = FlexAlign::Start,
+        .gap = Style::spaceXs * scale,
+        .fillWidth = true,
+        .configure =
+            [scale](Flex& flex) {
+              flex.setCardStyle(scale, 0.46F);
+              flex.setPadding(Style::spaceLg * scale);
+            },
+    });
+
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceMd * scale,
+        .fillWidth = true,
+    });
+    row->addChild(ui::row(
+        {
+            .align = FlexAlign::Center,
+            .justify = FlexJustify::Center,
+            .fill = colorSpecFromRole(ColorRole::Primary, 0.14F),
+            .radius = Style::scaledRadiusMd(scale),
+            .width = 48.0F * scale,
+            .height = 48.0F * scale,
+        },
+        ui::glyph({
+            .glyph = std::string(glyph),
+            .glyphSize = 26.0F * scale,
+            .color = colorSpecFromRole(ColorRole::Primary),
+        })
+    ));
+
+    auto text = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceXs * scale,
+        .flexGrow = 1.0F,
+    });
+    auto titleRow = ui::row({
+        .align = FlexAlign::Center,
+        .wrap = true,
+        .gap = Style::spaceXs * scale,
+        .fillWidth = true,
+    });
+    titleRow->addChild(makeLabel(
+        title, Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+    ));
+    titleRow->addChild(makeBadge(
+        "Live", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+    ));
+    text->addChild(std::move(titleRow));
+    text->addChild(makeLabel(
+        description, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    row->addChild(std::move(text));
+    hero->addChild(std::move(row));
+    return hero;
+  }
+
+  void addOriginBadges(Flex& titleRow, const schema_values::Resolution& resolution, float scale) {
+    switch (resolution.origin) {
+    case schema_values::Origin::Managed:
+      titleRow.addChild(makeBadge(
+          "Managed", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      ));
+      break;
+    case schema_values::Origin::PendingReset:
+      titleRow.addChild(makeBadge(
+          "Pending reset", colorSpecFromRole(ColorRole::Secondary, 0.16F),
+          colorSpecFromRole(ColorRole::Secondary), scale
+      ));
+      break;
+    case schema_values::Origin::NotActive:
+      titleRow.addChild(makeBadge(
+          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
+          colorSpecFromRole(ColorRole::Error), scale
+      ));
+      break;
+    case schema_values::Origin::Inherited:
+      titleRow.addChild(makeBadge(
+          "Inherited", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
+          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+      ));
+      break;
+    case schema_values::Origin::Default:
+      titleRow.addChild(makeBadge(
+          "Default", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
+          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+      ));
+      break;
+    case schema_values::Origin::Unset:
+      titleRow.addChild(makeBadge(
+          "Unset", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
+          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+      ));
+      break;
+    }
+    if (resolution.staged) {
+      titleRow.addChild(makeBadge(
+          "Staged", colorSpecFromRole(ColorRole::Secondary, 0.16F),
+          colorSpecFromRole(ColorRole::Secondary), scale
+      ));
+    }
+  }
+
   void addStatusRow(
       Flex& parent, std::string_view key, std::string_view value, float scale, bool ellipsize = false
   ) {
@@ -427,12 +534,14 @@ const SettingsWindow::PageInfo& SettingsWindow::pageInfo(Page page) {
     return kDefaultApps;
   case Page::Advanced:
     return kAdvanced;
+  case Page::Count:
+    break;
   }
   return kOverview;
 }
 
 const std::array<SettingsWindow::Page, 13>& SettingsWindow::allPages() {
-  static constexpr std::array<Page, 13> kPages{
+  static constexpr auto kPages = std::to_array<Page>({
       Page::Overview,
       Page::General,
       Page::Appearance,
@@ -446,7 +555,8 @@ const std::array<SettingsWindow::Page, 13>& SettingsWindow::allPages() {
       Page::Cursors,
       Page::DefaultApps,
       Page::Advanced,
-  };
+  });
+  static_assert(kPages.size() == static_cast<std::size_t>(Page::Count));
   return kPages;
 }
 
@@ -467,15 +577,21 @@ bool SettingsWindow::isContentSearchPage(Page page) {
   case Page::Appearance:
   case Page::Input:
   case Page::Layout:
+  case Page::HotCorners:
   case Page::Keybinds:
   case Page::Icons:
   case Page::Cursors:
   case Page::DefaultApps:
   case Page::Advanced:
     return true;
-  default:
+  case Page::Overview:
+  case Page::General:
+  case Page::Displays:
+  case Page::Autostart:
+  case Page::Count:
     return false;
   }
+  return false;
 }
 
 bool SettingsWindow::initialize(
@@ -503,9 +619,7 @@ bool SettingsWindow::initialize(
   loadSchema();
   captureAppearanceBaseline();
   captureInputBaseline();
-  refreshLayout();
   captureLayoutBaseline();
-  refreshOutputLayout();
   captureOutputLayoutBaseline();
   refreshWorkspaces();
   refreshWorkspaceRules();
@@ -623,7 +737,6 @@ void SettingsWindow::destroyWindow() {
   m_surface.reset();
   m_background = nullptr;
   m_mainContainer = nullptr;
-  m_pageContainer = nullptr;
   m_searchInput = nullptr;
   m_keybindActionInput = nullptr;
   m_keybindEditInput = nullptr;
@@ -695,7 +808,6 @@ void SettingsWindow::buildScene(float width, float height) {
   m_sceneRoot.reset();
   m_background = nullptr;
   m_mainContainer = nullptr;
-  m_pageContainer = nullptr;
   m_searchInput = nullptr;
   m_keybindActionInput = nullptr;
   m_keybindEditInput = nullptr;
@@ -749,7 +861,13 @@ void SettingsWindow::buildScene(float width, float height) {
 
   if (m_searchInput != nullptr && (m_focusSearchOnRebuild || m_lastWidth == 0.0F)) {
     m_inputDispatcher.setFocus(m_searchInput->inputArea());
+    if (m_restoreSearchCaret && m_focusSearchOnRebuild) {
+      // IME preedit is not part of surroundingText; restore the caret only.
+      const std::size_t caret = std::min(m_searchCaret, m_searchQuery.size());
+      m_searchInput->selectRange(caret, caret);
+    }
   }
+  m_restoreSearchCaret = false;
   m_focusSearchOnRebuild = false;
 }
 
@@ -788,7 +906,7 @@ std::unique_ptr<Node> SettingsWindow::buildHeader(Renderer& renderer, float scal
   header->addChild(std::move(titles));
   header->addChild(ui::spacer());
   header->addChild(makeBadge(
-      "M4 COMPLETE", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      "M5 COMPLETE", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
   ));
   header->addChild(ui::button({
       .glyph = "x",
@@ -819,9 +937,10 @@ std::unique_ptr<Node> SettingsWindow::buildFilterRow(float scale) {
       : m_activePage == Page::Keybinds                            ? "Search keybinds…"
       : m_activePage == Page::Icons                               ? "Search icon themes…"
       : m_activePage == Page::Cursors                             ? "Search cursor themes…"
+      : m_activePage == Page::HotCorners                          ? "Search hot corners…"
       : m_activePage == Page::DefaultApps                         ? "Search default apps…"
       : m_activePage == Page::Advanced                            ? "Search all settings…"
-                                                                  : "Search settings…";
+                                                                  : "Search pages…";
   filters->addChild(ui::input({
       .out = &m_searchInput,
       .value = m_searchQuery,
@@ -834,6 +953,15 @@ std::unique_ptr<Node> SettingsWindow::buildFilterRow(float scale) {
       .height = Style::controlHeight * scale,
       .onChange =
           [this](const std::string& value) {
+            if (m_searchQuery != value) {
+              m_contentScrollState.offset = 0.0F;
+            }
+            m_restoreSearchCaret = m_searchInput != nullptr;
+            if (m_searchInput != nullptr) {
+              const std::int32_t raw = m_searchInput->textInputState().cursor;
+              const std::size_t caret = static_cast<std::size_t>(std::max<std::int32_t>(raw, 0));
+              m_searchCaret = std::min({caret, m_searchInput->value().size(), value.size()});
+            }
             m_searchQuery = value;
             m_focusSearchOnRebuild = true;
             m_surface->requestLayout();
@@ -992,7 +1120,13 @@ bool SettingsWindow::pageMatchesSearch(const PageInfo& info) const {
 }
 
 void SettingsWindow::selectPage(Page page, bool clearSearch) {
+  const bool pageChanged = m_activePage != page;
+  const bool queryChanged = clearSearch && !m_searchQuery.empty();
+  if (pageChanged || queryChanged) {
+    m_contentScrollState.offset = 0.0F;
+  }
   m_activePage = page;
+  m_restoreSearchCaret = false;
   if (clearSearch) {
     m_searchQuery.clear();
   }
@@ -1015,46 +1149,75 @@ std::unique_ptr<Node> SettingsWindow::buildContent(Renderer& renderer, float sca
   });
 
   auto* content = scroll->content();
-  m_pageContainer = content;
   content->setDirection(FlexDirection::Vertical);
   content->setAlign(FlexAlign::Stretch);
   content->setGap(Style::spaceMd * scale);
 
   if (isContentSearchPage(m_activePage)) {
     // Content-search pages filter their own rows while the search field is active.
-    if (m_activePage == Page::Appearance) {
+    switch (m_activePage) {
+    case Page::Appearance:
       content->addChild(buildAppearancePage(renderer, scale));
-    } else if (m_activePage == Page::Input) {
+      break;
+    case Page::Input:
       content->addChild(buildInputPage(renderer, scale));
-    } else if (m_activePage == Page::Layout) {
+      break;
+    case Page::Layout:
       content->addChild(buildLayoutPage(renderer, scale));
-    } else if (m_activePage == Page::Keybinds) {
+      break;
+    case Page::HotCorners:
+      content->addChild(buildHotCornersPage(renderer, scale));
+      break;
+    case Page::Keybinds:
       content->addChild(buildKeybindsPage(renderer, scale));
-    } else if (m_activePage == Page::Icons) {
+      break;
+    case Page::Icons:
       content->addChild(buildIconsPage(renderer, scale));
-    } else if (m_activePage == Page::Cursors) {
+      break;
+    case Page::Cursors:
       content->addChild(buildCursorsPage(renderer, scale));
-    } else if (m_activePage == Page::DefaultApps) {
+      break;
+    case Page::DefaultApps:
       content->addChild(buildDefaultAppsPage(renderer, scale));
-    } else if (m_activePage == Page::Advanced) {
+      break;
+    case Page::Advanced:
       content->addChild(buildAdvancedPage(renderer, scale));
-    } else {
-      content->addChild(buildPlaceholderPage(renderer, scale));
+      break;
+    case Page::Overview:
+    case Page::General:
+    case Page::Displays:
+    case Page::Autostart:
+    case Page::Count:
+      break;
     }
   } else if (!m_searchQuery.empty()) {
     content->addChild(buildSearchResults(scale));
-  } else if (m_activePage == Page::Overview) {
-    content->addChild(buildOverview(renderer, scale));
-  } else if (m_activePage == Page::General) {
-    content->addChild(buildGeneralPage(renderer, scale));
-  } else if (m_activePage == Page::Displays) {
-    content->addChild(buildDisplaysPage(renderer, scale));
-  } else if (m_activePage == Page::HotCorners) {
-    content->addChild(buildHotCornersPage(renderer, scale));
-  } else if (m_activePage == Page::Autostart) {
-    content->addChild(buildAutostartPage(renderer, scale));
   } else {
-    content->addChild(buildPlaceholderPage(renderer, scale));
+    switch (m_activePage) {
+    case Page::Overview:
+      content->addChild(buildOverview(renderer, scale));
+      break;
+    case Page::General:
+      content->addChild(buildGeneralPage(renderer, scale));
+      break;
+    case Page::Displays:
+      content->addChild(buildDisplaysPage(renderer, scale));
+      break;
+    case Page::Autostart:
+      content->addChild(buildAutostartPage(renderer, scale));
+      break;
+    case Page::Appearance:
+    case Page::Input:
+    case Page::Layout:
+    case Page::HotCorners:
+    case Page::Keybinds:
+    case Page::Icons:
+    case Page::Cursors:
+    case Page::DefaultApps:
+    case Page::Advanced:
+    case Page::Count:
+      break;
+    }
   }
 
   return scroll;
@@ -1110,7 +1273,7 @@ std::unique_ptr<Node> SettingsWindow::buildOverview(Renderer& renderer, float sc
       Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
   heroText->addChild(makeBadge(
-      "Managed settings · M1", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      "Managed settings", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
   ));
   hero->addChild(std::move(heroText));
   page->addChild(std::move(hero));
@@ -1165,7 +1328,7 @@ std::unique_ptr<Node> SettingsWindow::buildOverview(Renderer& renderer, float sc
   addMilestoneRow(*milestones, "M4d", "Advanced schema browser", "Done", scale);
   addMilestoneRow(*milestones, "M4e", "Hot Corners & Autostart", "Done", scale);
   addMilestoneRow(*milestones, "M4", "All M4 pages complete", "Done", scale);
-  addMilestoneRow(*milestones, "M5", "Polish and follow-up", "Next", scale);
+  addMilestoneRow(*milestones, "M5", "Polish, consistency, and recovery", "Done", scale);
 
   if (m_showAdvanced) {
     Flex* build = addSection(*page, "Build details", scale);
@@ -1277,6 +1440,9 @@ void SettingsWindow::resetGeneralPage() {
 }
 
 bool SettingsWindow::hasPendingChanges() const {
+  if (!m_store.loaded()) {
+    return false;
+  }
   return m_store.dirty() || m_icons.dirty() || m_cursorDraft.dirty() || m_defaultApps.dirty();
 }
 
@@ -1605,7 +1771,43 @@ void SettingsWindow::discardChanges() {
   requestRebuild();
 }
 
+void SettingsWindow::reloadManagedStore() {
+  m_store.setPath(m_state.managedPath);
+  std::string error;
+  if (!m_store.load(&error)) {
+    m_storeError = error.empty() ? m_store.loadError() : error;
+    m_applyNotice = m_storeError.empty() ? "Could not load the managed settings file." : m_storeError;
+    m_applyNoticeError = true;
+    requestRebuild();
+    return;
+  }
+  m_storeError.clear();
+  m_applyNotice = "Reloaded the managed settings file.";
+  m_applyNoticeError = false;
+
+  loadSchema();
+  captureAppearanceBaseline();
+  captureInputBaseline();
+  captureLayoutBaseline();
+  captureOutputLayoutBaseline();
+  reloadKeybinds();
+  refreshWorkspaceRules();
+  syncCursorDraft();
+  captureAdvancedBaseline();
+  refreshHotCorners();
+  captureHotCornersBaseline();
+  refreshAutostart();
+  captureAutostartBaseline();
+  requestRebuild();
+}
+
 void SettingsWindow::applyChanges() {
+  if (m_workspaceRuleDraft.has_value()) {
+    m_applyNotice = "Save or cancel the workspace rule editor before applying.";
+    m_applyNoticeError = true;
+    requestRebuild();
+    return;
+  }
   if (!hasPendingChanges()) {
     return;
   }
@@ -1683,7 +1885,15 @@ void SettingsWindow::applyChanges() {
   if (!externalEdits.empty()) {
     const settings::FileEditResult fileEdits = settings::applyFileEdits(externalEdits);
     if (!fileEdits.ok) {
-      m_applyNotice = fileEdits.error;
+      std::string message = fileEdits.error;
+      if (!fileEdits.written.empty()) {
+        message += "\nExternal writes already completed:";
+        for (const std::filesystem::path& path : fileEdits.written) {
+          message += "\n  " + path.string();
+        }
+      }
+      message += "\nManaged TOML was not published.";
+      m_applyNotice = std::move(message);
       m_applyNoticeError = true;
       kLog.warn("external theme edits failed: {}", fileEdits.error);
       requestRebuild();
@@ -1715,45 +1925,64 @@ void SettingsWindow::applyChanges() {
 
   bool published = false;
   bool includeChanged = false;
+  bool reloadFailed = false;
+  bool storeReloadFailed = false;
+  std::string publishError;
+  std::string storeReloadError;
   if (m_store.dirty()) {
     const settings::ApplyResult result =
         settings::publishManagedSettings(m_state.configPath, m_state.managedPath, m_store.serialize());
+    published = result.managedWritten;
+    includeChanged = result.includeChanged;
+    reloadFailed = result.reloadFailed;
     if (!result.ok) {
-      m_applyNotice = result.error;
+      publishError = result.error;
+    }
+    if (!published) {
+      std::string message = result.error;
+      if (!written.empty()) {
+        message += "\nExternal writes already completed:";
+        for (const std::filesystem::path& path : written) {
+          message += "\n  " + path.string();
+        }
+      }
+      if (!warnings.empty()) {
+        message += "\nGSettings warnings:\n" + warnings;
+      }
+      message += "\nManaged TOML remains staged; external writes already happened.";
+      m_applyNotice = std::move(message);
       m_applyNoticeError = true;
       kLog.warn("apply failed: {}", result.error);
       requestRebuild();
       return;
     }
-    published = true;
-    includeChanged = result.includeChanged;
+
     m_store.markSaved();
     m_state = umbriel::query(m_state.configPath);
     m_store.setPath(m_state.managedPath);
     if (!m_store.load(&m_storeError)) {
-      m_applyNotice = m_storeError;
-      m_applyNoticeError = true;
-      requestRebuild();
-      return;
+      storeReloadFailed = true;
+      storeReloadError = m_storeError.empty() ? m_store.loadError() : m_storeError;
+    } else {
+      m_keybindModKey = effectiveModKey().value_or("Super");
+      reloadKeybinds();
+      refreshAppearance();
+      captureAppearanceBaseline();
+      refreshInput();
+      captureInputBaseline();
+      refreshLayout();
+      captureLayoutBaseline();
+      refreshOutputLayout();
+      captureOutputLayoutBaseline();
+      refreshWorkspaces();
+      refreshWorkspaceRules();
+      clearAdvancedCaches();
+      captureAdvancedBaseline();
+      refreshHotCorners();
+      captureHotCornersBaseline();
+      refreshAutostart();
+      captureAutostartBaseline();
     }
-    m_keybindModKey = effectiveModKey().value_or("Super");
-    reloadKeybinds();
-    refreshAppearance();
-    captureAppearanceBaseline();
-    refreshInput();
-    captureInputBaseline();
-    refreshLayout();
-    captureLayoutBaseline();
-    refreshOutputLayout();
-    captureOutputLayoutBaseline();
-    refreshWorkspaces();
-    refreshWorkspaceRules();
-    clearAdvancedCaches();
-    captureAdvancedBaseline();
-    refreshHotCorners();
-    captureHotCornersBaseline();
-    refreshAutostart();
-    captureAutostartBaseline();
   }
 
   if (hadIcons) {
@@ -1764,6 +1993,37 @@ void SettingsWindow::applyChanges() {
   }
   if (hadDefaults) {
     m_defaultApps.markApplied();
+  }
+
+  if (!publishError.empty() || storeReloadFailed) {
+    std::string message;
+    if (storeReloadFailed) {
+      message = "Managed TOML was published, but the managed settings file could not be reloaded: "
+          + storeReloadError;
+      if (!publishError.empty()) {
+        message += "\n" + publishError;
+      }
+    } else {
+      message = publishError;
+      message += reloadFailed
+          ? "\nManaged TOML was published, but Umbriel reload failed."
+          : "\nManaged TOML was published, but the optional include or another apply step failed.";
+    }
+    if (!written.empty()) {
+      message += "\nExternal writes already completed:";
+      for (const std::filesystem::path& path : written) {
+        message += "\n  " + path.string();
+      }
+    }
+    if (!warnings.empty()) {
+      message += "\nGSettings warnings:\n" + warnings;
+    }
+    message += "\nNo rollback was attempted.";
+    m_applyNotice = std::move(message);
+    m_applyNoticeError = true;
+    kLog.warn("apply completed partially: {}", m_applyNotice);
+    requestRebuild();
+    return;
   }
 
   std::string message;
@@ -1799,32 +2059,60 @@ void SettingsWindow::applyChanges() {
 }
 
 void SettingsWindow::addGeneralNotice(Flex& parent, float scale) {
-  if (m_applyNotice.empty()) {
+  if (m_applyNotice.empty() && m_store.loaded()) {
     return;
   }
+  const std::string loadError =
+      !m_storeError.empty() ? m_storeError : m_store.loadError();
+  const std::string message = m_applyNotice.empty() ? loadError : m_applyNotice;
+  if (message.empty() && m_store.loaded()) {
+    return;
+  }
+  const bool loadFailure = !m_store.loaded();
+  const bool error = m_applyNoticeError || loadFailure;
   auto notice = ui::column({
       .align = FlexAlign::Stretch,
       .gap = Style::spaceXs * scale,
       .padding = Style::spaceMd * scale,
-      .fill = m_applyNoticeError ? colorSpecFromRole(ColorRole::ErrorContainer, 0.55F)
-                                 : colorSpecFromRole(ColorRole::PrimaryContainer, 0.45F),
+      .fill = error ? colorSpecFromRole(ColorRole::ErrorContainer, 0.55F)
+                    : colorSpecFromRole(ColorRole::PrimaryContainer, 0.45F),
       .radius = Style::scaledRadiusMd(scale),
-      .border = m_applyNoticeError ? colorSpecFromRole(ColorRole::Error, 0.55F)
-                                   : colorSpecFromRole(ColorRole::Primary, 0.35F),
+      .border = error ? colorSpecFromRole(ColorRole::Error, 0.55F)
+                      : colorSpecFromRole(ColorRole::Primary, 0.35F),
       .borderWidth = Style::borderWidth,
   });
   notice->addChild(makeLabel(
-      m_applyNoticeError ? "Could not apply changes" : "Settings status",
+      loadFailure ? "Could not load the managed settings file"
+                  : m_applyNoticeError ? "Could not apply changes" : "Settings status",
       Style::fontSizeBody * scale,
-      m_applyNoticeError ? colorSpecFromRole(ColorRole::OnErrorContainer)
-                         : colorSpecFromRole(ColorRole::OnPrimaryContainer),
+      error ? colorSpecFromRole(ColorRole::OnErrorContainer)
+            : colorSpecFromRole(ColorRole::OnPrimaryContainer),
       FontWeight::Bold
   ));
   notice->addChild(makeLabel(
-      m_applyNotice, Style::fontSizeCaption * scale,
-      m_applyNoticeError ? colorSpecFromRole(ColorRole::OnErrorContainer)
-                         : colorSpecFromRole(ColorRole::OnPrimaryContainer)
+      message, Style::fontSizeCaption * scale,
+      error ? colorSpecFromRole(ColorRole::OnErrorContainer)
+            : colorSpecFromRole(ColorRole::OnPrimaryContainer)
   ));
+  if (loadFailure) {
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Reload",
+        .fontSize = Style::fontSizeCaption * scale,
+        .variant = ButtonVariant::Primary,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceMd * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { reloadManagedStore(); },
+    }));
+    notice->addChild(std::move(actions));
+  }
   parent.addChild(std::move(notice));
 }
 
@@ -1898,37 +2186,12 @@ std::unique_ptr<Node> SettingsWindow::buildGeneralPage(Renderer& renderer, float
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "adjustments",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "General", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M1", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "adjustments", "General",
       "Session defaults that Umbriel reads at startup or on reload. Changes are staged here, validated with "
       "`umbriel config validate`, then written to the managed override file.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   Flex* compositor = addSection(*page, "Compositor", scale);
 
@@ -2062,7 +2325,7 @@ std::unique_ptr<Node> SettingsWindow::buildGeneralPage(Renderer& renderer, float
       m_state.includePresent ? "Present in config.toml" : "Will be added on Apply", scale
   );
   addStatusRow(
-      *integration, "Unapplied edits", m_store.dirty() ? "Yes" : "No", scale
+      *integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale
   );
   integration->addChild(makeLabel(
       "Reset Page stages removal of every managed General key. Base configuration values then show through.",
@@ -2294,37 +2557,12 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "adjustments",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Appearance", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M4", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "palette", "Appearance",
       "Window frame, blur, shadows, title bars, and tab bars are edited through Umbriel's runtime schema. "
       "Theme-owned colors are read from the active Umbriel theme and are not edited here.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const bool controlsEnabled =
       m_schemaError.empty() && m_appearanceError.empty() && m_store.loaded();
@@ -2382,7 +2620,8 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
         .borderWidth = Style::borderWidth,
     });
     notice->addChild(makeLabel(
-        "Appearance schema unavailable", Style::fontSizeBody * scale,
+        m_schemaError.empty() ? "Appearance values unavailable" : "Appearance schema unavailable",
+        Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnErrorContainer), FontWeight::Bold
     ));
     notice->addChild(makeLabel(
@@ -2452,45 +2691,6 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
     return text;
   };
 
-  const auto addBadge = [&](Flex& titleRow, schema_values::Origin origin) {
-    switch (origin) {
-    case schema_values::Origin::Managed:
-      titleRow.addChild(makeBadge(
-          "Managed", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-      ));
-      break;
-    case schema_values::Origin::PendingReset:
-      titleRow.addChild(makeBadge(
-          "Pending reset", colorSpecFromRole(ColorRole::Secondary, 0.16F),
-          colorSpecFromRole(ColorRole::Secondary), scale
-      ));
-      break;
-    case schema_values::Origin::NotActive:
-      titleRow.addChild(makeBadge(
-          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
-          colorSpecFromRole(ColorRole::Error), scale
-      ));
-      break;
-    case schema_values::Origin::Inherited:
-      titleRow.addChild(makeBadge(
-          "Inherited", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Default:
-      titleRow.addChild(makeBadge(
-          "Default", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Unset:
-      titleRow.addChild(makeBadge(
-          "Unset", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    }
-  };
 
   const auto stageValue = [this](std::string_view path, const nlohmann::json& value) {
     if (!m_store.loaded()) {
@@ -2540,7 +2740,7 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
         meta.label.empty() ? option.path : meta.label, Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
     ));
-    addBadge(*titleRow, resolution.origin);
+    addOriginBadges(*titleRow, resolution, scale);
     titleRow->addChild(ui::spacer());
     if (canReset) {
       titleRow->addChild(ui::button({
@@ -2723,37 +2923,12 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "keyboard",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Input", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M4", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "keyboard", "Input",
       "Keyboard, pointer, touchpad, tablet, touch, and cursor behavior come from Umbriel's runtime schema. "
       "Cursor theme and size live on the Cursors page; per-device overrides stay file-managed.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const bool controlsEnabled =
       m_schemaError.empty() && m_inputError.empty() && m_store.loaded();
@@ -2834,7 +3009,8 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
         .borderWidth = Style::borderWidth,
     });
     notice->addChild(makeLabel(
-        "Input schema unavailable", Style::fontSizeBody * scale,
+        m_schemaError.empty() ? "Input values unavailable" : "Input schema unavailable",
+        Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnErrorContainer), FontWeight::Bold
     ));
     notice->addChild(makeLabel(
@@ -2904,45 +3080,6 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
     return text;
   };
 
-  const auto addBadge = [&](Flex& titleRow, schema_values::Origin origin) {
-    switch (origin) {
-    case schema_values::Origin::Managed:
-      titleRow.addChild(makeBadge(
-          "Managed", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-      ));
-      break;
-    case schema_values::Origin::PendingReset:
-      titleRow.addChild(makeBadge(
-          "Pending reset", colorSpecFromRole(ColorRole::Secondary, 0.16F),
-          colorSpecFromRole(ColorRole::Secondary), scale
-      ));
-      break;
-    case schema_values::Origin::NotActive:
-      titleRow.addChild(makeBadge(
-          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
-          colorSpecFromRole(ColorRole::Error), scale
-      ));
-      break;
-    case schema_values::Origin::Inherited:
-      titleRow.addChild(makeBadge(
-          "Inherited", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Default:
-      titleRow.addChild(makeBadge(
-          "Default", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Unset:
-      titleRow.addChild(makeBadge(
-          "Unset", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    }
-  };
 
   const auto clearNotice = [this]() {
     m_applyNotice.clear();
@@ -3001,7 +3138,7 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
         meta.label.empty() ? option.path : meta.label, Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
     ));
-    addBadge(*titleRow, resolution.origin);
+    addOriginBadges(*titleRow, resolution, scale);
     titleRow->addChild(ui::spacer());
     if (canReset) {
       titleRow->addChild(ui::button({
@@ -3171,7 +3308,7 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
     titleRow->addChild(makeLabel(
         meta.label, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
     ));
-    addBadge(*titleRow, resolution.origin);
+    addOriginBadges(*titleRow, resolution, scale);
     titleRow->addChild(ui::spacer());
     if (managedAny) {
       titleRow->addChild(ui::button({
@@ -3427,39 +3564,13 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "layout",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Layout & Workspaces", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface),
-      FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M4", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "layout", "Layout & Workspaces",
       "Global layout, scrolling, master, tabs, struts, and overview settings come from Umbriel's runtime "
-      "schema. Workspace inventory is managed on Displays; workspace rules are the next step. Colors are "
+      "schema. Workspace inventory is managed on Displays; workspace rules are managed below. Colors are "
       "never edited here.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const bool controlsEnabled = m_schemaError.empty() && m_layoutError.empty() && m_outputError.empty()
       && m_store.loaded();
@@ -3534,7 +3645,10 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
         .borderWidth = Style::borderWidth,
     });
     notice->addChild(makeLabel(
-        "Layout schema unavailable", Style::fontSizeBody * scale,
+        !m_schemaError.empty() ? "Layout schema unavailable"
+            : (!m_layoutError.empty() && !m_outputError.empty()) ? "Layout values unavailable"
+                                                                  : "Part of Layout is unavailable",
+        Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnErrorContainer), FontWeight::Bold
     ));
     notice->addChild(makeLabel(
@@ -3727,45 +3841,6 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     return text;
   };
 
-  const auto addBadge = [&](Flex& titleRow, schema_values::Origin origin) {
-    switch (origin) {
-    case schema_values::Origin::Managed:
-      titleRow.addChild(makeBadge(
-          "Managed", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-      ));
-      break;
-    case schema_values::Origin::PendingReset:
-      titleRow.addChild(makeBadge(
-          "Pending reset", colorSpecFromRole(ColorRole::Secondary, 0.16F),
-          colorSpecFromRole(ColorRole::Secondary), scale
-      ));
-      break;
-    case schema_values::Origin::NotActive:
-      titleRow.addChild(makeBadge(
-          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
-          colorSpecFromRole(ColorRole::Error), scale
-      ));
-      break;
-    case schema_values::Origin::Inherited:
-      titleRow.addChild(makeBadge(
-          "Inherited", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Default:
-      titleRow.addChild(makeBadge(
-          "Default", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Unset:
-      titleRow.addChild(makeBadge(
-          "Unset", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    }
-  };
 
   const auto clearNotice = [this]() {
     m_applyNotice.clear();
@@ -3824,7 +3899,7 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
         meta.label.empty() ? option.path : meta.label, Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
     ));
-    addBadge(*titleRow, resolution.origin);
+    addOriginBadges(*titleRow, resolution, scale);
     titleRow->addChild(ui::spacer());
     if (canReset) {
       titleRow->addChild(ui::button({
@@ -3979,7 +4054,8 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
   Flex* rulesSection = addSection(*page, "Workspace rules", scale);
   std::size_t inheritedRuleCount = 0;
   for (const nlohmann::json& rule : m_workspaceRules.effective) {
-    if (!workspace_rules::isManaged(m_workspaceRules, rule)) {
+    if (!workspace_rules::isManaged(m_workspaceRules, rule)
+        && !workspace_rules::isSavedManaged(m_workspaceRules, rule)) {
       ++inheritedRuleCount;
     }
   }
@@ -4098,7 +4174,8 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
   };
 
   for (const nlohmann::json& rule : m_workspaceRules.effective) {
-    if (!workspace_rules::isManaged(m_workspaceRules, rule)) {
+    if (!workspace_rules::isManaged(m_workspaceRules, rule)
+        && !workspace_rules::isSavedManaged(m_workspaceRules, rule)) {
       addRuleCard(rule, false);
     }
   }
@@ -4489,19 +4566,8 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
                   (*m_workspaceRuleDraft)["output"] = trimmed;
                 }
               }
-              std::vector<std::string> existingKeys;
-              for (const nlohmann::json& rule : m_workspaceRules.effective) {
-                const std::string key = workspace_rules::selectorKey(rule);
-                if (!key.empty()) {
-                  existingKeys.push_back(key);
-                }
-              }
-              for (const nlohmann::json& rule : m_workspaceRules.managed) {
-                const std::string key = workspace_rules::selectorKey(rule);
-                if (!key.empty()) {
-                  existingKeys.push_back(key);
-                }
-              }
+              const std::vector<std::string> existingKeys =
+                  workspace_rules::validationSelectorKeys(m_workspaceRules);
               if (const std::optional<std::string> error = workspace_rules::validateSelector(
                       *m_workspaceRuleDraft, existingKeys, m_workspaceRuleEditKey
                   );
@@ -4701,38 +4767,12 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "corner-down-right",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Hot Corners", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface),
-      FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M4", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "corner-down-right", "Hot Corners",
       "Each corner can run an Umbriel action or a spawn command after an optional delay. Disabled corners "
       "do nothing, and an empty action is ignored even when the corner is enabled.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const bool controlsEnabled =
       m_schemaError.empty() && m_hotCornersError.empty() && m_store.loaded();
@@ -4824,7 +4864,8 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
         .borderWidth = Style::borderWidth,
     });
     notice->addChild(makeLabel(
-        "Hot Corners configuration unavailable", Style::fontSizeBody * scale,
+        m_schemaError.empty() ? "Hot Corners values unavailable" : "Hot Corners schema unavailable",
+        Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnErrorContainer), FontWeight::Bold
     ));
     notice->addChild(makeLabel(
@@ -4833,45 +4874,6 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
     page->addChild(std::move(notice));
   }
 
-  const auto addBadge = [&](Flex& titleRow, schema_values::Origin origin) {
-    switch (origin) {
-    case schema_values::Origin::Managed:
-      titleRow.addChild(makeBadge(
-          "Managed", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-      ));
-      break;
-    case schema_values::Origin::PendingReset:
-      titleRow.addChild(makeBadge(
-          "Pending reset", colorSpecFromRole(ColorRole::Secondary, 0.16F),
-          colorSpecFromRole(ColorRole::Secondary), scale
-      ));
-      break;
-    case schema_values::Origin::NotActive:
-      titleRow.addChild(makeBadge(
-          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
-          colorSpecFromRole(ColorRole::Error), scale
-      ));
-      break;
-    case schema_values::Origin::Inherited:
-      titleRow.addChild(makeBadge(
-          "Inherited", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Default:
-      titleRow.addChild(makeBadge(
-          "Default", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Unset:
-      titleRow.addChild(makeBadge(
-          "Unset", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    }
-  };
 
   const auto clearNotice = [this]() {
     m_applyNotice.clear();
@@ -4927,7 +4929,7 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
         meta.label.empty() ? option.path : meta.label, Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
     ));
-    addBadge(*titleRow, resolution.origin);
+    addOriginBadges(*titleRow, resolution, scale);
     titleRow->addChild(ui::spacer());
     if (canReset) {
       titleRow->addChild(ui::button({
@@ -5018,14 +5020,45 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
       {.title = "Bottom left", .prefix = "hot_corners.bottom_left."},
       {.title = "Bottom right", .prefix = "hot_corners.bottom_right."},
   }};
+
+  const std::string query = m_searchQuery;
+  const auto matches = [&](const schema::Option& option, std::string_view cornerTitle) {
+    if (query.empty()) {
+      return true;
+    }
+    const schema_meta::FieldMeta meta = schema_meta::fieldMeta(option.path);
+    return StringUtils::containsInsensitive(cornerTitle, query)
+        || StringUtils::containsInsensitive(meta.label, query)
+        || StringUtils::containsInsensitive(option.path, query)
+        || StringUtils::containsInsensitive(meta.description, query);
+  };
+
+  std::size_t visibleRows = 0;
   for (const Corner& corner : kCorners) {
-    Flex* card = addSection(*page, corner.title, scale);
+    std::vector<const schema::Option*> rows;
     for (const char* suffix : {"enabled", "delay_ms", "action"}) {
       const std::string path = std::string(corner.prefix) + suffix;
-      if (const schema::Option* option = m_schema.find(path); option != nullptr) {
-        addRow(*card, *option);
+      if (const schema::Option* option = m_schema.find(path); option != nullptr && matches(*option, corner.title)) {
+        rows.push_back(option);
       }
     }
+    if (rows.empty()) {
+      continue;
+    }
+    Flex* card = addSection(*page, corner.title, scale);
+    for (const schema::Option* option : rows) {
+      addRow(*card, *option);
+      ++visibleRows;
+    }
+  }
+
+  if (visibleRows == 0 && m_schemaError.empty()) {
+    Flex* empty = addSection(*page, "No hot corner settings", scale);
+    empty->addChild(makeLabel(
+        query.empty() ? "No hot corner settings were found in the Umbriel schema."
+                      : "No hot corner settings match \"" + query + "\".",
+        Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
   }
 
   Flex* integration = addSection(*page, "Apply", scale);
@@ -5087,38 +5120,13 @@ std::unique_ptr<Node> SettingsWindow::buildAutostartPage(Renderer& renderer, flo
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "rocket",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Autostart", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M4", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "rocket", "Autostart",
       "Commands run once when Umbriel starts. The managed list replaces the inherited list rather than "
       "appending to it; the first edit creates a managed copy. Changes take effect on the next startup "
       "or restart.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   std::vector<std::string> effectiveItems;
   bool effectivePresent = false;
@@ -5157,13 +5165,16 @@ std::unique_ptr<Node> SettingsWindow::buildAutostartPage(Renderer& renderer, flo
     }
     return array;
   };
-  const bool notActive = managedPresent && m_autostartBaseline.has_value() && effectivePresent
-      && *m_autostartBaseline == toJsonArray(managedItems)
-      && toJsonArray(effectiveItems) != toJsonArray(managedItems);
+  const nlohmann::json managedJson = toJsonArray(managedItems);
+  const nlohmann::json effectiveJson = toJsonArray(effectiveItems);
+  const bool savedShadowed = m_autostartBaseline.has_value() && effectivePresent
+      && *m_autostartBaseline != effectiveJson;
+  const bool staged = managedPresent
+      && (!m_autostartBaseline.has_value() || managedJson != *m_autostartBaseline);
 
   std::string source = "Unset";
-  if (notActive) {
-    source = "Not active";
+  if (savedShadowed) {
+    source = managedPresent ? "Not active" : "Pending reset";
   } else if (managedPresent) {
     source = "Managed";
   } else if (m_autostartBaseline.has_value()) {
@@ -5183,7 +5194,10 @@ std::unique_ptr<Node> SettingsWindow::buildAutostartPage(Renderer& renderer, flo
   addStatusRow(*status, "Source", source, scale);
   addStatusRow(
       *status, "Managed override",
-      notActive ? "Yes · not active" : managedPresent ? "Yes · replaces inherited" : "No", scale
+      managedPresent && savedShadowed ? "Yes · not active"
+          : managedPresent             ? "Yes · replaces inherited"
+                                       : "No",
+      scale
   );
   addStatusRow(*status, "Displayed commands", std::to_string(displayItems.size()), scale);
   auto statusActions = ui::row({
@@ -5266,6 +5280,12 @@ std::unique_ptr<Node> SettingsWindow::buildAutostartPage(Renderer& renderer, flo
     sourceRow->addChild(makeBadge(
         source, colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.55F),
         colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+    ));
+  }
+  if (staged) {
+    sourceRow->addChild(makeBadge(
+        "Staged", colorSpecFromRole(ColorRole::Secondary, 0.16F),
+        colorSpecFromRole(ColorRole::Secondary), scale
     ));
   }
   card->addChild(std::move(sourceRow));
@@ -5378,37 +5398,12 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   addGeneralNotice(*page, scale);
   addKeybindNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "keyboard",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Keybinds", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M2", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "keyboard", "Keybinds",
       "Every active binding, read from `umbriel config get keybinds --json` — the merged result of "
       "config.toml and every include. Managed overrides are written to umbriel-settings.toml.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const bool searching = !m_searchQuery.empty();
   std::vector<const keybinds::Binding*> visibleBindings;
@@ -5505,12 +5500,52 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
+  const auto addFooter = [&]() {
+    Flex* integration = addSection(*page, "Apply", scale);
+    addStatusRow(*integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale);
+    integration->addChild(makeLabel(
+        "Apply writes staged keybind changes to umbriel-settings.toml and reloads Umbriel. Discard drops "
+        "pending keybind edits.",
+        Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Discard",
+        .fontSize = Style::fontSizeCaption * scale,
+        .enabled = hasPendingChanges(),
+        .variant = ButtonVariant::Ghost,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { discardChanges(); },
+    }));
+    actions->addChild(ui::button({
+        .text = "Apply",
+        .fontSize = Style::fontSizeCaption * scale,
+        .enabled = hasPendingChanges() && m_store.loaded(),
+        .variant = ButtonVariant::Primary,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceMd * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { applyChanges(); },
+    }));
+    integration->addChild(std::move(actions));
+  };
+
   if (m_keybinds.bindings.empty()) {
     Flex* empty = addSection(*page, "No bindings", scale);
     empty->addChild(makeLabel(
         m_keybinds.error.empty() ? "No keybinds were returned by Umbriel." : m_keybinds.error,
         Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
     ));
+    addFooter();
     return page;
   }
 
@@ -5523,6 +5558,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
       message = "No managed keybinds yet. Add a new managed binding above, then press Apply.";
     }
     empty->addChild(makeLabel(message, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)));
+    addFooter();
     return page;
   }
 
@@ -5734,6 +5770,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
     groupBody->addChild(ui::separator({}));
   }
 
+  addFooter();
   (void)renderer;
   return page;
 }
@@ -5746,37 +5783,12 @@ std::unique_ptr<Node> SettingsWindow::buildIconsPage(Renderer& renderer, float s
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "apps",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Icons", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M3", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "apps", "Icons",
       "Icon themes are read from the XDG icon directories. Noctalia follows GSettings and GTK, while Qt and "
       "KDE configuration is kept in sync only when those environments are detected.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const icons::EffectiveTheme effective = icons::effectiveTheme(m_iconThemes);
   const std::vector<icons::Target> detectedTargets = icons::targets();
@@ -6129,39 +6141,22 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "mouse",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Cursors", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M3", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "mouse-2", "Cursors",
       "Umbriel owns the live cursor through [input.cursor]. GTK settings and GSettings are synced so desktop "
       "applications follow the same theme and size.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
-  const cursors::Effective effective = cursors::effective(m_store, m_state);
+  settings::Store savedCursorStore;
+  bool savedCursorLoaded = false;
+  if (!m_store.path().empty()) {
+    savedCursorStore.setPath(m_store.path());
+    savedCursorLoaded = savedCursorStore.load();
+  }
+  const cursors::Effective effective = cursors::effective(
+      m_store, m_state, savedCursorLoaded ? &savedCursorStore : nullptr
+  );
   const std::vector<cursors::Target> detectedTargets = cursors::targets();
   const bool gsettingsAvailable = gsettings::available("org.gnome.desktop.interface", "cursor-theme");
   const std::string query = m_searchQuery;
@@ -6206,16 +6201,31 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
     });
   };
 
+  const bool managedCursor = m_store.contains("input.cursor.theme")
+      || m_store.contains("input.cursor.size");
   Flex* status = addSection(*page, "Status", scale);
   addStatusRow(*status, "Selected theme", systemDefaultLabel(), scale);
   addStatusRow(
-      *status, "Effective theme", effective.theme.empty() ? "System default" : effective.theme, scale
+      *status, "Live theme", effective.liveTheme.empty() ? "System default" : effective.liveTheme, scale
   );
-  addStatusRow(*status, "Theme source", effective.themeSource, scale);
+  addStatusRow(*status, "Live theme source", effective.liveThemeSource, scale);
   addStatusRow(*status, "Selected size", std::to_string(m_cursorDraft.size) + " px", scale);
   addStatusRow(
-      *status, "Effective size", std::to_string(effective.size) + " px  ·  " + effective.sizeSource, scale, true
+      *status, "Live size", std::to_string(effective.liveSize) + " px  ·  " + effective.liveSizeSource,
+      scale, true
   );
+  addStatusRow(
+      *status, "Managed override", managedCursor ? "Yes" : "No", scale
+  );
+  if (m_cursorDraft.size != m_cursorDraft.loadedSize) {
+    addStatusRow(*status, "Size edit", "Staged", scale);
+  }
+  if (effective.themeShadowed) {
+    addStatusRow(*status, "Theme override", "Not active — saved but the live value comes from elsewhere", scale, true);
+  }
+  if (effective.sizeShadowed) {
+    addStatusRow(*status, "Size override", "Not active — saved but the live value comes from elsewhere", scale, true);
+  }
   addStatusRow(*status, "Themes found", std::to_string(m_cursorThemes.size()), scale);
   addStatusRow(*status, "GSettings", gsettingsAvailable ? "Available" : "Unavailable", scale);
   addStatusRow(*status, "Catalog", m_cursorThemesLoaded ? "Loaded" : "Not scanned", scale);
@@ -6232,6 +6242,27 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
       "applications may keep the old environment until Umbriel restarts.",
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
+  if (effective.themeShadowed || effective.sizeShadowed) {
+    auto warning = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceXs * scale,
+        .padding = Style::spaceMd * scale,
+        .fill = colorSpecFromRole(ColorRole::ErrorContainer, 0.45F),
+        .radius = Style::scaledRadiusMd(scale),
+        .border = colorSpecFromRole(ColorRole::Error, 0.45F),
+        .borderWidth = Style::borderWidth,
+    });
+    warning->addChild(makeLabel(
+        "Managed cursor values are saved but not active",
+        Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnErrorContainer), FontWeight::Bold
+    ));
+    warning->addChild(makeLabel(
+        "The base configuration or the file that owns the live cursor sets a different value. Edit that "
+        "file to change the live cursor; the managed Umbriel values remain stored here.",
+        Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnErrorContainer)
+    ));
+    status->addChild(std::move(warning));
+  }
   auto rescanRow = ui::row({
       .align = FlexAlign::Center,
       .gap = Style::spaceSm * scale,
@@ -6239,14 +6270,18 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
   });
   rescanRow->addChild(ui::spacer());
   rescanRow->addChild(ui::button({
-      .text = "Rescan themes",
+      .text = "Refresh",
       .fontSize = Style::fontSizeCaption * scale,
       .variant = ButtonVariant::Outline,
       .minHeight = Style::controlHeightSm * scale,
       .paddingV = Style::spaceXs * scale,
       .paddingH = Style::spaceSm * scale,
       .radius = Style::scaledRadiusMd(scale),
-      .onClick = [this]() { reloadCursorThemes(); requestRebuild(); },
+      .onClick = [this]() {
+        refreshEnvironment();
+        reloadCursorThemes();
+        requestRebuild();
+      },
   }));
   status->addChild(std::move(rescanRow));
 
@@ -6300,8 +6335,8 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
         .paddingV = Style::spaceXs * scale,
         .fillWidth = true,
     });
-    const bool current = id == effective.theme;
-    const bool staged = id == m_cursorDraft.theme && id != effective.theme;
+    const bool current = id == effective.liveTheme;
+    const bool staged = id == m_cursorDraft.theme && m_cursorDraft.theme != m_cursorDraft.loadedTheme;
     row->addChild(ui::radioButton({
         .checked = !m_cursorDraft.resetAll && !m_cursorDraft.resetTheme && m_cursorDraft.theme == id,
         .enabled = !missing,
@@ -6357,6 +6392,12 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
           "Staged", colorSpecFromRole(ColorRole::Secondary, 0.16F), colorSpecFromRole(ColorRole::Secondary), scale
       ));
     }
+    if (effective.themeShadowed && id == m_cursorDraft.theme) {
+      titleRow->addChild(makeBadge(
+          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
+          colorSpecFromRole(ColorRole::Error), scale
+      ));
+    }
     if (missing) {
       titleRow->addChild(makeBadge(
           "Missing", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F), colorSpecFromRole(ColorRole::Error), scale
@@ -6370,8 +6411,8 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
   };
 
   std::vector<std::string> missingIds;
-  if (!effective.theme.empty() && !knownTheme(effective.theme)) {
-    missingIds.push_back(effective.theme);
+  if (!effective.liveTheme.empty() && !knownTheme(effective.liveTheme)) {
+    missingIds.push_back(effective.liveTheme);
   }
   if (!m_cursorDraft.theme.empty() && !knownTheme(m_cursorDraft.theme)
       && std::ranges::find(missingIds, m_cursorDraft.theme) == missingIds.end()) {
@@ -6394,13 +6435,13 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
     visibleThemes.push_back(&theme);
   }
   std::ranges::sort(visibleThemes, [&effective, this](const cursor_theme::Theme* lhs, const cursor_theme::Theme* rhs) {
-    const bool lhsCurrent = lhs->id == effective.theme;
-    const bool rhsCurrent = rhs->id == effective.theme;
+    const bool lhsCurrent = lhs->id == effective.liveTheme;
+    const bool rhsCurrent = rhs->id == effective.liveTheme;
     if (lhsCurrent != rhsCurrent) {
       return lhsCurrent;
     }
-    const bool lhsStaged = lhs->id == m_cursorDraft.theme && lhs->id != effective.theme;
-    const bool rhsStaged = rhs->id == m_cursorDraft.theme && rhs->id != effective.theme;
+    const bool lhsStaged = lhs->id == m_cursorDraft.theme && lhs->id != effective.liveTheme;
+    const bool rhsStaged = rhs->id == m_cursorDraft.theme && rhs->id != effective.liveTheme;
     if (lhsStaged != rhsStaged) {
       return lhsStaged;
     }
@@ -6439,14 +6480,18 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
     });
     actions->addChild(ui::spacer());
     actions->addChild(ui::button({
-        .text = "Rescan themes",
+        .text = "Refresh",
         .fontSize = Style::fontSizeCaption * scale,
         .variant = ButtonVariant::Outline,
         .minHeight = Style::controlHeightSm * scale,
         .paddingV = Style::spaceXs * scale,
         .paddingH = Style::spaceSm * scale,
         .radius = Style::scaledRadiusMd(scale),
-        .onClick = [this]() { reloadCursorThemes(); requestRebuild(); },
+        .onClick = [this]() {
+          refreshEnvironment();
+          reloadCursorThemes();
+          requestRebuild();
+        },
     }));
     empty->addChild(std::move(actions));
   }
@@ -6485,7 +6530,7 @@ std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float
 
   Flex* previewSection = addSection(*page, "Preview", scale);
   const std::string previewTheme = m_cursorDraft.resetAll || m_cursorDraft.resetTheme || m_cursorDraft.theme.empty()
-      ? effective.theme
+      ? effective.liveTheme
       : m_cursorDraft.theme;
   const int previewPixels = std::clamp(m_cursorDraft.size, 1, 256);
   const float previewBox = static_cast<float>(previewPixels) * scale;
@@ -6569,37 +6614,12 @@ std::unique_ptr<Node> SettingsWindow::buildDefaultAppsPage(Renderer& renderer, f
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "world",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Default Apps", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M3", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "world", "Default Apps",
       "Only $XDG_CONFIG_HOME/mimeapps.list is written. Lower-precedence mimeapps files and desktop-entry "
       "MIME declarations remain read-only inputs.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const std::string iconTheme = icons::effectiveTheme(m_iconThemes).theme;
   const std::vector<std::filesystem::path> overrides = mime_apps::desktopSpecificFiles();
@@ -7451,38 +7471,13 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "device-desktop",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Displays", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M2", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "device-desktop", "Displays",
       "Output configuration is written to the managed settings file as [output.<connector>] overrides. "
       "Enable, mode, position, workspace inventory and minimum, scale, rotation, VRR, and advanced display "
       "fields are available below.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const toml::table* managedOutputs = m_store.getTable("output");
   const std::size_t managedOutputCount = managedOutputs != nullptr ? managedOutputs->size() : 0;
@@ -7527,6 +7522,45 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
   ));
   arrangement->addChild(buildDisplayArrangement(scale));
 
+  const auto addFooter = [&]() {
+    Flex* integration = addSection(*page, "Apply", scale);
+    addStatusRow(*integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale);
+    integration->addChild(makeLabel(
+        "Apply writes staged output overrides to umbriel-settings.toml and reloads Umbriel. Reset Displays "
+        "remains in Summary.",
+        Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Discard",
+        .fontSize = Style::fontSizeCaption * scale,
+        .enabled = hasPendingChanges(),
+        .variant = ButtonVariant::Ghost,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { discardChanges(); },
+    }));
+    actions->addChild(ui::button({
+        .text = "Apply",
+        .fontSize = Style::fontSizeCaption * scale,
+        .enabled = hasPendingChanges() && m_store.loaded(),
+        .variant = ButtonVariant::Primary,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceMd * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { applyChanges(); },
+    }));
+    integration->addChild(std::move(actions));
+  };
+
   if (m_state.outputs.empty()) {
     Flex* empty = addSection(*page, "No outputs", scale);
     empty->addChild(makeLabel(
@@ -7534,6 +7568,7 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
         "press Refresh after connecting a display.",
         Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
     ));
+    addFooter();
     return page;
   }
 
@@ -7989,6 +8024,7 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(Renderer& renderer, floa
     page->addChild(std::move(card));
   }
 
+  addFooter();
   (void)renderer;
   return page;
 }
@@ -8001,38 +8037,13 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
 
   addGeneralNotice(*page, scale);
 
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceXs * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-  auto heroRow = ui::row({
-      .align = FlexAlign::Center,
-      .gap = Style::spaceSm * scale,
-  });
-  heroRow->addChild(ui::glyph({
-      .glyph = "code",
-      .glyphSize = 30.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  }));
-  heroRow->addChild(makeLabel(
-      "Advanced", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  heroRow->addChild(makeBadge(
-      "Live · M4", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
-  hero->addChild(std::move(heroRow));
-  hero->addChild(makeLabel(
+  page->addChild(buildPageHero(
+      "sparkles", "Advanced",
       "Browse the installed Umbriel schema. Safe scalar options are editable and staged through the managed "
       "file; keys owned by dedicated pages, file-managed lists, and unsupported types stay read-only with a "
       "reason. Sections load effective values only when expanded.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      scale
   ));
-  page->addChild(std::move(hero));
 
   const std::string query = m_searchQuery;
   const bool searchActive = !query.empty();
@@ -8040,14 +8051,13 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
   struct AdvancedSection {
     std::string name;
     std::vector<const schema::Option*> leaves;
+    std::vector<const schema::Option*> placeholders;
     std::size_t placeholderCount = 0;
     std::string placeholderReason;
-    const schema::Option* representativePlaceholder = nullptr;
   };
 
   std::vector<AdvancedSection> sections;
   std::unordered_map<std::string, std::size_t> sectionIndex;
-  std::size_t totalLeafOptions = 0;
   for (const schema::Option& option : m_schema.options) {
     const std::string name = schemaSectionName(option.path);
     if (name.empty()) {
@@ -8060,27 +8070,17 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
     if (schema::isContainer(option.kind)) {
       continue;
     }
-    ++totalLeafOptions;
     AdvancedSection& section = sections[position->second];
     if (schema::isPlaceholderPath(option.path)) {
+      section.placeholders.push_back(&option);
       ++section.placeholderCount;
-      if (section.representativePlaceholder == nullptr) {
-        section.representativePlaceholder = &option;
-      }
       section.placeholderReason = schema_meta::readOnlyReason(option.path, option.kind).value_or("File-managed");
     } else {
       section.leaves.push_back(&option);
     }
   }
+  const schema_meta::SchemaCounts counts = schema_meta::schemaCounts(m_schema);
 
-  const auto matches = [&query](const schema_meta::FieldMeta& meta, const schema::Option& option) {
-    if (query.empty()) {
-      return true;
-    }
-    return StringUtils::containsInsensitive(meta.label, query)
-        || StringUtils::containsInsensitive(option.path, query)
-        || StringUtils::containsInsensitive(meta.description, query);
-  };
   const auto modified = [this](std::string_view path) {
     return m_store.contains(path) || m_advancedBaseline.contains(std::string(path));
   };
@@ -8088,6 +8088,7 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
   struct SectionView {
     const AdvancedSection* section = nullptr;
     std::vector<const schema::Option*> candidates;
+    std::vector<const schema::Option*> matchingPlaceholders;
     std::size_t managed = 0;
     bool allReadOnly = true;
     bool visible = false;
@@ -8095,7 +8096,7 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
   };
 
   std::vector<SectionView> views;
-  std::size_t visibleLeafCount = 0;
+  std::size_t matchingRowCount = 0;
   std::size_t managedCount = 0;
   for (const AdvancedSection& section : sections) {
     SectionView view{.section = &section};
@@ -8108,8 +8109,7 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
         continue;
       }
       if (searchActive) {
-        const schema_meta::FieldMeta meta = schema_meta::fieldMeta(option->path);
-        if (!matches(meta, *option)) {
+        if (!schema_meta::matchesAdvancedQuery(query, section.name, *option)) {
           continue;
         }
       } else if (!m_advancedModifiedOnly && !m_advancedShowAll
@@ -8122,18 +8122,32 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       }
     }
 
-    if (view.candidates.empty()) {
-      const bool ownedSection = !schema_meta::ownerPage(section.name).empty();
-      view.visible = section.placeholderCount > 0 && !searchActive && !m_advancedModifiedOnly
-          && (m_advancedShowAll || !ownedSection);
+    if (searchActive) {
+      if (!m_advancedModifiedOnly) {
+        for (const schema::Option* placeholder : section.placeholders) {
+          if (schema_meta::matchesAdvancedQuery(query, section.name, *placeholder)) {
+            view.matchingPlaceholders.push_back(placeholder);
+          }
+        }
+      }
+      view.visible = !view.candidates.empty() || !view.matchingPlaceholders.empty();
+    } else if (!m_advancedModifiedOnly) {
+      view.matchingPlaceholders = section.placeholders;
+      if (view.candidates.empty()) {
+        const bool ownedSection = !schema_meta::ownerPage(section.name).empty();
+        view.visible = section.placeholderCount > 0 && (m_advancedShowAll || !ownedSection);
+      } else {
+        view.visible = true;
+      }
     } else {
-      view.visible = true;
+      view.visible = !view.candidates.empty();
     }
+
     if (!view.visible) {
       continue;
     }
     view.expanded = m_advancedExpanded.contains(section.name) || searchActive || m_advancedModifiedOnly;
-    visibleLeafCount += view.candidates.size();
+    matchingRowCount += view.candidates.size();
     views.push_back(std::move(view));
   }
 
@@ -8143,10 +8157,13 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       : std::string("Unavailable");
   Flex* status = addSection(*page, "Status", scale);
   addStatusRow(*status, "Schema", schemaLabel, scale, true);
-  addStatusRow(*status, "Sections", std::to_string(sections.size()), scale);
-  addStatusRow(*status, "Leaf options", std::to_string(totalLeafOptions), scale);
+  addStatusRow(*status, "Schema options", std::to_string(counts.totalOptions), scale);
+  addStatusRow(*status, "Editable leaves", std::to_string(counts.editableLeaves), scale);
+  addStatusRow(*status, "Read-only leaves", std::to_string(counts.readOnlyLeaves), scale);
+  addStatusRow(*status, "File-managed paths", std::to_string(counts.fileManagedPaths), scale);
+  addStatusRow(*status, "Sections", std::to_string(counts.sections), scale);
+  addStatusRow(*status, "Matching rows", std::to_string(matchingRowCount), scale);
   addStatusRow(*status, "Managed", std::to_string(managedCount), scale);
-  addStatusRow(*status, "Visible rows", std::to_string(visibleLeafCount), scale);
   auto statusActions = ui::row({
       .align = FlexAlign::Center,
       .gap = Style::spaceSm * scale,
@@ -8270,45 +8287,6 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
     return text;
   };
 
-  const auto addBadge = [&](Flex& titleRow, schema_values::Origin origin) {
-    switch (origin) {
-    case schema_values::Origin::Managed:
-      titleRow.addChild(makeBadge(
-          "Managed", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-      ));
-      break;
-    case schema_values::Origin::PendingReset:
-      titleRow.addChild(makeBadge(
-          "Pending reset", colorSpecFromRole(ColorRole::Secondary, 0.16F),
-          colorSpecFromRole(ColorRole::Secondary), scale
-      ));
-      break;
-    case schema_values::Origin::NotActive:
-      titleRow.addChild(makeBadge(
-          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
-          colorSpecFromRole(ColorRole::Error), scale
-      ));
-      break;
-    case schema_values::Origin::Inherited:
-      titleRow.addChild(makeBadge(
-          "Inherited", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Default:
-      titleRow.addChild(makeBadge(
-          "Default", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    case schema_values::Origin::Unset:
-      titleRow.addChild(makeBadge(
-          "Unset", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.45F),
-          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
-      ));
-      break;
-    }
-  };
 
   const auto clearNotice = [this]() {
     m_applyNotice.clear();
@@ -8368,7 +8346,7 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
         meta.label.empty() ? option.path : meta.label, Style::fontSizeBody * scale,
         colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
     ));
-    addBadge(*titleRow, resolution.origin);
+    addOriginBadges(*titleRow, resolution, scale);
     titleRow->addChild(ui::spacer());
     if (canReset) {
       titleRow->addChild(ui::button({
@@ -8531,7 +8509,8 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       bool effectiveOk = true;
       const std::unordered_map<std::string, nlohmann::json>* effective = &emptyEffective;
       std::string sectionError;
-      if (!view.candidates.empty()) {
+      const bool fileOnlySection = section.name == "include";
+      if (!view.candidates.empty() && !fileOnlySection) {
         loadAdvancedSection(section.name);
         if (const auto found = m_advancedSnapshots.find(section.name);
             found != m_advancedSnapshots.end()) {
@@ -8543,9 +8522,16 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
         } else {
           effectiveOk = false;
         }
+      } else if (fileOnlySection) {
+        effectiveOk = false;
       }
 
-      if (!sectionError.empty()) {
+      if (fileOnlySection) {
+        body->addChild(makeLabel(
+            "File-managed; values are not exposed by Umbriel.", Style::fontSizeCaption * scale,
+            colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        ));
+      } else if (!sectionError.empty()) {
         body->addChild(makeLabel(
             sectionError, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::Error)
         ));
@@ -8553,7 +8539,36 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       for (const schema::Option* option : view.candidates) {
         addAdvancedRow(*body, *option, *effective, effectiveOk);
       }
-      if (section.placeholderCount > 0) {
+      if (searchActive) {
+        if (!view.matchingPlaceholders.empty()) {
+          constexpr std::size_t kMaxPlaceholderRows = 8;
+          auto summary = ui::column({
+              .align = FlexAlign::Stretch,
+              .gap = Style::spaceXs * scale,
+              .paddingV = Style::spaceXs * scale,
+              .fillWidth = true,
+          });
+          summary->addChild(makeLabel(
+              std::format("{} matching file-managed {}", view.matchingPlaceholders.size(),
+                          view.matchingPlaceholders.size() == 1 ? "path" : "paths"),
+              Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+          ));
+          const std::size_t shown = std::min(view.matchingPlaceholders.size(), kMaxPlaceholderRows);
+          for (std::size_t i = 0; i < shown; ++i) {
+            summary->addChild(makeLabel(
+                view.matchingPlaceholders[i]->path, Style::fontSizeMini * scale,
+                colorSpecFromRole(ColorRole::OnSurfaceVariant)
+            ));
+          }
+          if (view.matchingPlaceholders.size() > shown) {
+            summary->addChild(makeLabel(
+                std::format("{} more…", view.matchingPlaceholders.size() - shown),
+                Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+            ));
+          }
+          body->addChild(std::move(summary));
+        }
+      } else if (section.placeholderCount > 0) {
         auto summary = ui::row({
             .align = FlexAlign::Center,
             .wrap = true,
@@ -8588,10 +8603,17 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
 
   if (views.empty()) {
     Flex* empty = addSection(*page, "No schema settings", scale);
+    std::string emptyMessage;
+    if (m_advancedModifiedOnly) {
+      emptyMessage = query.empty() ? "No modified keys."
+                                   : "No modified keys match \"" + query + "\".";
+    } else if (!query.empty()) {
+      emptyMessage = "No schema options match \"" + query + "\".";
+    } else {
+      emptyMessage = "No schema options are available for Advanced.";
+    }
     empty->addChild(makeLabel(
-        query.empty() ? "No schema options are available for Advanced."
-                      : "No schema options match \"" + query + "\".",
-        Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        emptyMessage, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
     ));
   }
 
@@ -8631,60 +8653,6 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       .onClick = [this]() { applyChanges(); },
   }));
   integration->addChild(std::move(actions));
-
-  (void)renderer;
-  return page;
-}
-
-std::unique_ptr<Node> SettingsWindow::buildPlaceholderPage(Renderer& renderer, float scale) {
-  const PageInfo& info = pageInfo(m_activePage);
-  auto page = ui::column({
-      .align = FlexAlign::Stretch,
-      .gap = Style::spaceMd * scale,
-  });
-
-  auto hero = ui::column({
-      .align = FlexAlign::Start,
-      .gap = Style::spaceSm * scale,
-      .configure =
-          [scale](Flex& flex) {
-            flex.setCardStyle(scale, 0.46F);
-            flex.setPadding(Style::spaceLg * scale);
-          },
-  });
-
-  auto glyph = ui::glyph({
-      .glyph = std::string(info.glyph),
-      .glyphSize = 38.0F * scale,
-      .color = colorSpecFromRole(ColorRole::Primary),
-  });
-  hero->addChild(std::move(glyph));
-  hero->addChild(makeLabel(
-      info.title, Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-  ));
-  hero->addChild(makeLabel(
-      info.description, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
-  ));
-  hero->addChild(makeBadge(
-      "Planned · " + std::string(info.milestone), colorSpecFromRole(ColorRole::Secondary, 0.16F),
-      colorSpecFromRole(ColorRole::Secondary), scale
-  ));
-  page->addChild(std::move(hero));
-
-  Flex* scope = addSection(*page, "What this page will manage", scale);
-  scope->addChild(makeLabel(
-      "This page is part of the staged implementation plan. The window, palette, search, sidebar, "
-      "and renderer are already live; the controls and persistence for this category land in " +
-          std::string(info.milestone) + ".",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
-  ));
-
-  Flex* principles = addSection(*page, "Persistence rules", scale);
-  principles->addChild(makeLabel(
-      "Edits will be staged, validated against `umbriel config validate`, and written atomically to "
-      "`umbriel-settings.toml`. Reset removes the managed override so the base configuration shows through.",
-      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
-  ));
 
   (void)renderer;
   return page;

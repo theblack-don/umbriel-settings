@@ -9,6 +9,8 @@ namespace settings {
     bool ok = false;
     std::string error;
     bool includeChanged = false;
+    bool managedWritten = false;
+    bool reloadFailed = false;
   };
 
   // Validates `content` against a temporary candidate and wrapper. Live config

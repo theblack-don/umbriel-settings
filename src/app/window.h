@@ -19,6 +19,7 @@
 #include "ui/controls/scroll_view.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -82,6 +83,7 @@ private:
     Cursors,
     DefaultApps,
     Advanced,
+    Count,
   };
 
   struct PageInfo {
@@ -123,7 +125,6 @@ private:
   [[nodiscard]] std::unique_ptr<Node> buildDisplaysPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDisplayArrangement(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildAdvancedPage(Renderer& renderer, float scale);
-  [[nodiscard]] std::unique_ptr<Node> buildPlaceholderPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildSearchResults(float scale);
   [[nodiscard]] bool pageMatchesSearch(const PageInfo& info) const;
   void selectPage(Page page, bool clearSearch);
@@ -169,6 +170,7 @@ private:
   [[nodiscard]] bool hasPendingChanges() const;
   void applyChanges();
   void discardChanges();
+  void reloadManagedStore();
 
   void addGeneralToggle(
       Flex& parent, std::string_view path, std::string_view title, std::string_view description,
@@ -212,7 +214,6 @@ private:
   AnimationManager m_animations;
   Box* m_background = nullptr;
   Flex* m_mainContainer = nullptr;
-  Flex* m_pageContainer = nullptr;
   Input* m_searchInput = nullptr;
   ScrollViewState m_sidebarScrollState;
   ScrollViewState m_contentScrollState;
@@ -288,6 +289,8 @@ private:
 
   Page m_activePage = Page::Overview;
   std::string m_searchQuery;
+  std::size_t m_searchCaret = 0;
+  bool m_restoreSearchCaret = false;
   bool m_showAdvanced = false;
   bool m_keybindManagedOnly = false;
   std::string m_selectedOutput;

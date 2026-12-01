@@ -2,12 +2,22 @@
 
 #include "core/schema.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace schema_meta {
+
+  struct SchemaCounts {
+    std::size_t totalOptions = 0;
+    std::size_t containers = 0;
+    std::size_t editableLeaves = 0;
+    std::size_t readOnlyLeaves = 0;
+    std::size_t fileManagedPaths = 0;
+    std::size_t sections = 0;
+  };
 
   struct FieldMeta {
     std::string label;
@@ -30,5 +40,9 @@ namespace schema_meta {
   [[nodiscard]] std::optional<std::string> readOnlyReason(std::string_view path, schema::Kind kind);
   [[nodiscard]] bool isEditableKind(schema::Kind kind);
   [[nodiscard]] std::string_view sectionTitle(std::string_view section);
+  [[nodiscard]] SchemaCounts schemaCounts(const schema::Catalog& catalog);
+  [[nodiscard]] bool matchesAdvancedQuery(
+      std::string_view query, std::string_view section, const schema::Option& option
+  );
 
 } // namespace schema_meta

@@ -35,6 +35,7 @@ namespace schema_values {
     Origin origin = Origin::Unset;
     nlohmann::json value;
     bool hasValue = false;
+    bool staged = false;
   };
 
   [[nodiscard]] std::string_view originName(Origin origin);

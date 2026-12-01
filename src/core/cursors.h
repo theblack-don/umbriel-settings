@@ -37,6 +37,14 @@ namespace cursors {
     int size = 24;
     std::string themeSource;
     std::string sizeSource;
+
+    std::string liveTheme;
+    std::string liveThemeSource;
+    int liveSize = 24;
+    std::string liveSizeSource;
+    bool liveKnown = false;
+    bool themeShadowed = false;
+    bool sizeShadowed = false;
   };
 
   struct Target {
@@ -45,7 +53,9 @@ namespace cursors {
     bool exists = false;
   };
 
-  [[nodiscard]] Effective effective(const settings::Store& store, const umbriel::State& state);
+  [[nodiscard]] Effective effective(
+      const settings::Store& store, const umbriel::State& state, const settings::Store* saved = nullptr
+  );
   [[nodiscard]] std::optional<std::string>
   validate(const Draft& draft, const std::vector<cursor_theme::Theme>& themes);
 

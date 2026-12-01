@@ -12,12 +12,12 @@
 
 ```text
 src/
-  app/       Wayland host, window, assets, palette
-  core/      Umbriel CLI access, managed TOML, include/validation, keybind syntax, XDG helpers
-  ui/        shared window chrome, page engine, cards
-  pages/     schema-driven pages and custom pages
-resources/   labels, descriptions, page metadata
+  app/       Wayland host, window, page composition, assets, palette
+  core/      Umbriel CLI access, managed TOML, schema, rules, XDG/theme helpers
+tests/       core, desktop, and schema tests
 vendor/      noctalia-ui (verbatim lib/)
+assets/      app icon and desktop entry
+nix/         Nix package and development shell
 ```
 
 The Noctalia UI library supplies the renderer, controls, Wayland surfaces, text layout, and input dispatch. A small standalone host owns the event loop, text-input service, assets, palette, and the settings window.
@@ -78,7 +78,11 @@ Window rules, layer rules, scratchpads, effects, per-device input overrides, vis
 - **M4d (done):** Advanced schema browser with lazy sections, safe scalar editing, and read-only reasons.
 - **M4e (done):** Hot Corners and Autostart.
 - **M4 complete.**
-- **M5 (next):** Polish and follow-up work.
+- **M5a (done):** correctness fixes for saved/staged truth, cursor shadowing, Advanced counts/search, store recovery, navigation, and Apply disclosure.
+- **M5b (done):** behavior consistency: Not active/Staged badges, search placeholders/caret, Hot Corners search, and Keybinds bottom actions.
+- **M5c (done):** conservative visual consistency: uniform page hero/Live badge and the Displays bottom footer.
+- **M5d (done):** exhaustive page dispatch, dead plumbing removal, final docs, and status copy.
+- **M5 complete.** Next work is maintenance and follow-ups.
 
 ## Safety
 
