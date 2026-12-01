@@ -21,7 +21,18 @@ A standalone settings application for the [Umbriel](https://github.com/noctalia-
 ## Page layout
 
 - Pages use a uniform card hero: a Primary glyph tile, the page title with a Live badge, and the page description.
+- Boolean toggles are right-aligned on their row title, and the content column is capped at a Noctalia-style maximum width on wide windows.
 - Long settings pages end with an Apply/Discard footer. Displays keeps Reset Displays in its Summary card and does not duplicate it in the footer.
+
+## Tabs
+
+- Appearance, Input, Layout & Workspaces, Keybinds, and Advanced use Noctalia-style tab bars.
+- Appearance tabs are its curated sections. Input groups them into Keyboard, Pointer & mouse, Touchpad, Devices, and Cursor & scrolling. Layout uses Layout, Workspaces, Outputs, Rules, and Other when needed.
+- Keybinds starts with All, then one tab per action group in the current managed-only view. A group tab filters the list and the Showing count follows it.
+- Advanced uses All, Animation, Effects & theme, Rules, System, and Other. Other carries dedicated-page sections when Show dedicated-page keys is on.
+- The selected tab persists per page. Switching tabs scrolls the content back to the top.
+- Search ignores tabs, hides the tab bar, and searches every group. Clearing search restores the previously selected tab.
+- The Layout runtime workspace list appears in the Workspaces tab and stays hidden while searching.
 
 ## Build and install with Nix
 

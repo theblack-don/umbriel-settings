@@ -541,6 +541,7 @@ namespace {
 
     std::set<std::string> paths;
     for (const schema_meta::Section& section : sections) {
+      expect(section.tabId.empty() && section.tabTitle.empty(), "appearance sections are their own tabs");
       for (const std::string& path : section.paths) {
         expect(paths.insert(path).second, "appearance section paths are unique");
         const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
@@ -563,7 +564,12 @@ namespace {
     expect(sections.size() == 8, "input section count");
 
     std::set<std::string> paths;
+    std::set<std::string> tabIds;
+    std::set<std::string> tabTitles;
     for (const schema_meta::Section& section : sections) {
+      expect(!section.tabId.empty() && !section.tabTitle.empty(), "input section has tab metadata");
+      tabIds.insert(section.tabId);
+      tabTitles.insert(section.tabTitle);
       for (const std::string& path : section.paths) {
         expect(paths.insert(path).second, "input section paths are unique");
         const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
@@ -571,6 +577,15 @@ namespace {
         expect(!meta.description.empty(), "input leaf has a description");
       }
     }
+    expect(
+        tabIds == std::set<std::string>{"keyboard", "pointer", "touchpad", "devices", "cursor"},
+        "input tab ids group sections"
+    );
+    expect(
+        tabTitles
+            == std::set<std::string>{"Keyboard", "Pointer & mouse", "Touchpad", "Devices", "Cursor & scrolling"},
+        "input tab titles"
+    );
     expect(paths.size() == 53, "input curated leaf count");
     expect(schema_meta::fieldMeta("input.keyboard.repeat_rate").unit == "Hz", "repeat rate unit");
     expect(schema_meta::fieldMeta("input.keyboard.repeat_delay").unit == "ms", "repeat delay unit");
@@ -675,7 +690,12 @@ namespace {
     expect(sections.size() == 9, "layout section count");
 
     std::set<std::string> paths;
+    std::set<std::string> tabIds;
+    std::set<std::string> tabTitles;
     for (const schema_meta::Section& section : sections) {
+      expect(!section.tabId.empty() && !section.tabTitle.empty(), "layout section has tab metadata");
+      tabIds.insert(section.tabId);
+      tabTitles.insert(section.tabTitle);
       for (const std::string& path : section.paths) {
         expect(paths.insert(path).second, "layout section paths are unique");
         const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
@@ -683,6 +703,8 @@ namespace {
         expect(!meta.description.empty(), "layout leaf has a description");
       }
     }
+    expect(tabIds == std::set<std::string>{"layout", "workspaces"}, "layout tab ids group sections");
+    expect(tabTitles == std::set<std::string>{"Layout", "Workspaces"}, "layout tab titles");
     expect(paths.size() == 34, "layout curated leaf count");
     expect(schema_meta::fieldMeta("layout.gap").unit == "px", "layout gap unit");
     expect(schema_meta::fieldMeta("layout.struts.left").unit == "px", "strut unit");
@@ -848,6 +870,35 @@ namespace {
     }
   }
 
+  void testAdvancedTabIds() {
+    using schema_meta::advancedTabId;
+
+    expect(advancedTabId("animation") == "animation", "animation tab");
+    expect(advancedTabId("effects") == "effects", "effects tab");
+    expect(advancedTabId("colors") == "effects", "colors join effects tab");
+    expect(advancedTabId("window_rule") == "rules", "window rules tab");
+    expect(advancedTabId("layer_rule") == "rules", "layer rules tab");
+    expect(advancedTabId("scratchpad") == "rules", "scratchpad tab");
+    expect(advancedTabId("security_context_rule") == "rules", "security context rules tab");
+    expect(advancedTabId("drm") == "system", "drm tab");
+    expect(advancedTabId("environment") == "system", "environment tab");
+    expect(advancedTabId("include") == "system", "include tab");
+    expect(advancedTabId("events") == "system", "events tab");
+    expect(advancedTabId("screencast") == "system", "screencast tab");
+    expect(advancedTabId("global_shortcuts") == "system", "global shortcuts tab");
+    expect(advancedTabId("appearance") == "other", "appearance stays in other");
+    expect(advancedTabId("input") == "other", "input stays in other");
+    expect(advancedTabId("layout") == "other", "layout stays in other");
+    expect(advancedTabId("general") == "other", "general stays in other");
+    expect(advancedTabId("hot_corners") == "other", "hot corners stays in other");
+    expect(advancedTabId("keybinds") == "other", "keybinds stays in other");
+    expect(advancedTabId("output") == "other", "output stays in other");
+    expect(advancedTabId("overview") == "other", "overview stays in other");
+    expect(advancedTabId("workspace") == "other", "workspace stays in other");
+    expect(advancedTabId("workspaces") == "other", "workspaces stays in other");
+    expect(advancedTabId("new_section") == "other", "unknown sections stay in other");
+  }
+
   void testLiveSchema() {
     if (!command::exists("umbriel")) {
       std::cout << "SKIP: live schema check (umbriel is not on PATH)\n";
@@ -1006,6 +1057,7 @@ int main() {
   testLayoutMeta();
   testAdvancedMeta();
   testAdvancedCounts();
+  testAdvancedTabIds();
   testLiveSchema();
 
   std::filesystem::remove_all(root);

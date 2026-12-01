@@ -128,6 +128,10 @@ private:
   [[nodiscard]] std::unique_ptr<Node> buildSearchResults(float scale);
   [[nodiscard]] bool pageMatchesSearch(const PageInfo& info) const;
   void selectPage(Page page, bool clearSearch);
+  [[nodiscard]] std::size_t selectedTabIndex(
+      Page page, const std::vector<std::string>& ids
+  ) const;
+  void selectTab(Page page, std::string id);
 
   [[nodiscard]] umbriel::General generalValues() const;
   [[nodiscard]] bool effectiveGeneralBool(std::string_view path, bool fallback) const;
@@ -288,6 +292,7 @@ private:
   std::unordered_map<std::string, nlohmann::json> m_advancedBaseline;
 
   Page m_activePage = Page::Overview;
+  std::unordered_map<Page, std::string> m_pageTabs;
   std::string m_searchQuery;
   std::size_t m_searchCaret = 0;
   bool m_restoreSearchCaret = false;

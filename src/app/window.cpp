@@ -57,6 +57,7 @@ namespace {
   constexpr float kWindowMinWidth = 860.0F;
   constexpr float kWindowMinHeight = 520.0F;
   constexpr float kSidebarWidth = 218.0F;
+  constexpr float kContentMaxWidth = 1120.0F;
   constexpr float kCanvasWidth = 600.0F;
   constexpr float kCanvasHeight = 250.0F;
   constexpr float kCanvasPadding = 24.0F;
@@ -111,6 +112,10 @@ namespace {
       normalized.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c);
     }
     return normalized;
+  }
+
+  [[nodiscard]] bool isInlineBoolOption(const schema::Option& option) {
+    return option.kind == schema::Kind::Bool && option.hasDefault;
   }
 
   std::string schemaSectionName(std::string_view path) {
@@ -287,6 +292,76 @@ namespace {
     row->addChild(std::move(text));
     hero->addChild(std::move(row));
     return hero;
+  }
+
+  struct TabDefinition {
+    std::string id;
+    std::string label;
+  };
+
+  std::unique_ptr<Flex> buildTabBar(
+      const std::vector<TabDefinition>& tabs, std::string_view selectedId, float scale,
+      std::function<void(std::string)> onSelect
+  ) {
+    if (tabs.empty()) {
+      return ui::row({});
+    }
+
+    std::size_t selected = 0;
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+      if (tabs[i].id == selectedId) {
+        selected = i;
+        break;
+      }
+    }
+
+    if (tabs.size() <= 5) {
+      std::vector<ui::SegmentedOption> options;
+      options.reserve(tabs.size());
+      for (const TabDefinition& tab : tabs) {
+        options.push_back({.label = tab.label});
+      }
+      return ui::segmented({
+          .options = std::move(options),
+          .selectedIndex = selected,
+          .fontSize = Style::fontSizeCaption * scale,
+          .scale = scale,
+          .compact = true,
+          .width = std::max(320.0F, 96.0F * static_cast<float>(tabs.size())) * scale,
+          .onChange =
+              [tabs, onSelect = std::move(onSelect)](std::size_t index) {
+                if (index < tabs.size() && onSelect != nullptr) {
+                  onSelect(tabs[index].id);
+                }
+              },
+      });
+    }
+
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .wrap = true,
+        .gap = 2.0F * scale,
+        .fillWidth = true,
+    });
+    for (const TabDefinition& tab : tabs) {
+      const bool active = tab.id == selectedId;
+      row->addChild(ui::button({
+          .text = tab.label,
+          .fontSize = Style::fontSizeBody * scale,
+          .variant = active ? ButtonVariant::TabActive : ButtonVariant::Tab,
+          .minHeight = Style::controlHeightSm * scale,
+          .paddingV = Style::spaceXs * scale,
+          .paddingH = Style::spaceSm * scale,
+          .radius = Style::scaledRadiusMd(scale),
+          .onClick =
+              [id = tab.id, onSelect]() {
+                if (onSelect != nullptr) {
+                  onSelect(id);
+                }
+              },
+      }));
+    }
+    return row;
   }
 
   void addOriginBadges(Flex& titleRow, const schema_values::Resolution& resolution, float scale) {
@@ -1119,6 +1194,26 @@ bool SettingsWindow::pageMatchesSearch(const PageInfo& info) const {
       || StringUtils::containsInsensitive(info.keywords, m_searchQuery);
 }
 
+std::size_t SettingsWindow::selectedTabIndex(
+    Page page, const std::vector<std::string>& ids
+) const {
+  if (ids.empty()) {
+    return 0;
+  }
+  const auto found = m_pageTabs.find(page);
+  if (found == m_pageTabs.end()) {
+    return 0;
+  }
+  const auto selected = std::ranges::find(ids, found->second);
+  return selected == ids.end() ? 0 : static_cast<std::size_t>(selected - ids.begin());
+}
+
+void SettingsWindow::selectTab(Page page, std::string id) {
+  m_pageTabs[page] = std::move(id);
+  m_contentScrollState.offset = 0.0F;
+  requestRebuild();
+}
+
 void SettingsWindow::selectPage(Page page, bool clearSearch) {
   const bool pageChanged = m_activePage != page;
   const bool queryChanged = clearSearch && !m_searchQuery.empty();
@@ -1142,9 +1237,10 @@ std::unique_ptr<Node> SettingsWindow::buildContent(Renderer& renderer, float sca
       .fillHeight = true,
       .flexGrow = 1.0F,
       .onScrollChanged = [](float /*offset*/) {},
-      .configure = [](ScrollView& view) {
+      .configure = [scale](ScrollView& view) {
         view.clearFill();
         view.clearBorder();
+        view.setMaxWidth(kContentMaxWidth * scale);
       },
   });
 
@@ -1152,6 +1248,13 @@ std::unique_ptr<Node> SettingsWindow::buildContent(Renderer& renderer, float sca
   content->setDirection(FlexDirection::Vertical);
   content->setAlign(FlexAlign::Stretch);
   content->setGap(Style::spaceMd * scale);
+
+  auto pageColumn = ui::column({
+      .align = FlexAlign::Stretch,
+      .gap = Style::spaceMd * scale,
+  });
+  pageColumn->setMaxWidth(kContentMaxWidth * scale);
+  content = static_cast<Flex*>(content->addChild(std::move(pageColumn)));
 
   if (isContentSearchPage(m_activePage)) {
     // Content-search pages filter their own rows while the search field is active.
@@ -2564,6 +2667,42 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
       scale
   ));
 
+  const std::string query = m_searchQuery;
+  const bool searching = !query.empty();
+  const std::vector<const schema::Option*> appearanceLeaves = m_schema.leaves("appearance");
+  std::set<std::string> curated;
+  for (const schema_meta::Section& section : schema_meta::appearanceSections()) {
+    for (const std::string& path : section.paths) {
+      curated.insert(path);
+    }
+  }
+  std::vector<const schema::Option*> additionalLeaves;
+  for (const schema::Option* option : appearanceLeaves) {
+    if (option != nullptr && !curated.contains(option->path)) {
+      additionalLeaves.push_back(option);
+    }
+  }
+
+  std::vector<TabDefinition> tabs;
+  std::vector<std::string> tabIds;
+  for (const schema_meta::Section& section : schema_meta::appearanceSections()) {
+    const std::string id = section.tabId.empty() ? section.id : section.tabId;
+    const std::string title = section.tabTitle.empty() ? section.title : section.tabTitle;
+    tabs.push_back({.id = id, .label = title});
+    tabIds.push_back(id);
+  }
+  if (!additionalLeaves.empty()) {
+    tabs.push_back({.id = "other", .label = "Other"});
+    tabIds.push_back("other");
+  }
+  const std::size_t tabIndex = selectedTabIndex(Page::Appearance, tabIds);
+  const std::string selectedTab = tabIds.empty() ? std::string{} : tabIds[tabIndex];
+  if (!searching) {
+    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
+      selectTab(Page::Appearance, std::move(id));
+    }));
+  }
+
   const bool controlsEnabled =
       m_schemaError.empty() && m_appearanceError.empty() && m_store.loaded();
   const auto storeValueFor = [this](std::string_view path) -> std::optional<nlohmann::json> {
@@ -2588,7 +2727,6 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
   std::size_t managedCount = 0;
   std::size_t pendingCount = 0;
   std::size_t inactiveCount = 0;
-  const std::vector<const schema::Option*> appearanceLeaves = m_schema.leaves("appearance");
   for (const schema::Option* option : appearanceLeaves) {
     if (option == nullptr) {
       continue;
@@ -2671,7 +2809,6 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
-  const std::string query = m_searchQuery;
   const auto matches = [&query](const schema_meta::FieldMeta& meta, const schema::Option& option) {
     if (query.empty()) {
       return true;
@@ -2760,26 +2897,6 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
               },
       }));
     }
-    row->addChild(std::move(titleRow));
-
-    std::string caption = option.path + "  ·  " + std::string(schema::kindName(option.kind));
-    if (option.min.has_value() && option.max.has_value()) {
-      caption += "  ·  range " + formatNumber(*option.min) + ".." + formatNumber(*option.max);
-    }
-    if (option.hasDefault) {
-      caption += "  ·  default " + option.defaultValue.dump();
-    }
-    if (!option.format.empty()) {
-      caption += "  ·  format " + option.format;
-    }
-    row->addChild(makeLabel(
-        caption, Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
-    ));
-    if (!meta.description.empty()) {
-      row->addChild(makeLabel(
-          meta.description, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
-      ));
-    }
 
     schema_form::Context context{
         .option = option,
@@ -2801,24 +2918,51 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
             },
     };
     auto control = schema_form::buildControl(context);
-    control->setFlexGrow(1.0F);
-    auto controlRow = ui::row({
-        .align = FlexAlign::Center,
-        .gap = Style::spaceSm * scale,
-        .fillWidth = true,
-    });
-    controlRow->addChild(std::move(control));
-    row->addChild(std::move(controlRow));
+    const bool inlineBool = isInlineBoolOption(option);
+    if (inlineBool) {
+      titleRow->addChild(std::move(control));
+    }
+    row->addChild(std::move(titleRow));
+
+    std::string caption = option.path + "  ·  " + std::string(schema::kindName(option.kind));
+    if (option.min.has_value() && option.max.has_value()) {
+      caption += "  ·  range " + formatNumber(*option.min) + ".." + formatNumber(*option.max);
+    }
+    if (option.hasDefault) {
+      caption += "  ·  default " + option.defaultValue.dump();
+    }
+    if (!option.format.empty()) {
+      caption += "  ·  format " + option.format;
+    }
+    row->addChild(makeLabel(
+        caption, Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    if (!meta.description.empty()) {
+      row->addChild(makeLabel(
+          meta.description, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+
+    if (!inlineBool) {
+      control->setFlexGrow(1.0F);
+      auto controlRow = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      });
+      controlRow->addChild(std::move(control));
+      row->addChild(std::move(controlRow));
+    }
 
     body.addChild(std::move(row));
     body.addChild(ui::separator({}));
   };
 
   std::size_t visibleRows = 0;
-  std::set<std::string> curated;
   for (const schema_meta::Section& section : schema_meta::appearanceSections()) {
-    for (const std::string& path : section.paths) {
-      curated.insert(path);
+    const std::string tabId = section.tabId.empty() ? section.id : section.tabId;
+    if (!searching && tabId != selectedTab) {
+      continue;
     }
     Flex* body = nullptr;
     for (const std::string& path : section.paths) {
@@ -2838,20 +2982,19 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
     }
   }
 
-  Flex* additional = nullptr;
-  for (const schema::Option* option : appearanceLeaves) {
-    if (option == nullptr || curated.contains(option->path)) {
-      continue;
+  if (searching || selectedTab == "other") {
+    Flex* additional = nullptr;
+    for (const schema::Option* option : additionalLeaves) {
+      const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
+      if (!matches(meta, *option)) {
+        continue;
+      }
+      if (additional == nullptr) {
+        additional = addSection(*page, "Additional", scale);
+      }
+      addOptionRow(*additional, *option, meta);
+      ++visibleRows;
     }
-    const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
-    if (!matches(meta, *option)) {
-      continue;
-    }
-    if (additional == nullptr) {
-      additional = addSection(*page, "Additional", scale);
-    }
-    addOptionRow(*additional, *option, meta);
-    ++visibleRows;
   }
 
   if (visibleRows == 0 && m_schemaError.empty()) {
@@ -2963,6 +3106,44 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
     }
   }
 
+  const std::string query = m_searchQuery;
+  const bool searching = !query.empty();
+  std::set<std::string> curated;
+  for (const schema_meta::Section& section : schema_meta::inputSections()) {
+    for (const std::string& path : section.paths) {
+      curated.insert(path);
+    }
+  }
+  std::vector<const schema::Option*> additionalLeaves;
+  for (const schema::Option* option : visibleLeaves) {
+    if (!curated.contains(option->path)) {
+      additionalLeaves.push_back(option);
+    }
+  }
+
+  std::vector<TabDefinition> tabs;
+  std::vector<std::string> tabIds;
+  std::set<std::string> seenTabs;
+  for (const schema_meta::Section& section : schema_meta::inputSections()) {
+    const std::string id = section.tabId.empty() ? section.id : section.tabId;
+    const std::string title = section.tabTitle.empty() ? section.title : section.tabTitle;
+    if (seenTabs.insert(id).second) {
+      tabs.push_back({.id = id, .label = title});
+      tabIds.push_back(id);
+    }
+  }
+  if (!additionalLeaves.empty()) {
+    tabs.push_back({.id = "other", .label = "Other"});
+    tabIds.push_back("other");
+  }
+  const std::size_t tabIndex = selectedTabIndex(Page::Input, tabIds);
+  const std::string selectedTab = tabIds.empty() ? std::string{} : tabIds[tabIndex];
+  if (!searching) {
+    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
+      selectTab(Page::Input, std::move(id));
+    }));
+  }
+
   std::size_t inputLeafCount = 0;
   for (const schema::Option* option : m_schema.leaves("input")) {
     if (option != nullptr && option->path != "input.cursor.theme" && option->path != "input.cursor.size") {
@@ -3060,7 +3241,6 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
-  const std::string query = m_searchQuery;
   const auto matches = [&query](const schema_meta::FieldMeta& meta, const schema::Option& option) {
     if (query.empty()) {
       return true;
@@ -3157,6 +3337,30 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
               },
       }));
     }
+
+    schema_form::Context context{
+        .option = option,
+        .value = resolution.hasValue ? &resolution.value : nullptr,
+        .hasValue = resolution.hasValue,
+        .managed = m_store.contains(option.path),
+        .enabled = controlsEnabled,
+        .scale = scale,
+        .unit = meta.unit,
+        .stage = [stageValue, path = option.path](const nlohmann::json& value) {
+          stageValue(path, value);
+        },
+        .clear =
+            [this, clearNotice, path = option.path]() {
+              (void)m_store.remove(path);
+              clearNotice();
+              requestRebuild();
+            },
+    };
+    auto control = schema_form::buildControl(context);
+    const bool inlineBool = isInlineBoolOption(option);
+    if (inlineBool) {
+      titleRow->addChild(std::move(control));
+    }
     row->addChild(std::move(titleRow));
 
     std::string caption = option.path + "  ·  " + std::string(schema::kindName(option.kind));
@@ -3184,33 +3388,16 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
       ));
     }
 
-    schema_form::Context context{
-        .option = option,
-        .value = resolution.hasValue ? &resolution.value : nullptr,
-        .hasValue = resolution.hasValue,
-        .managed = m_store.contains(option.path),
-        .enabled = controlsEnabled,
-        .scale = scale,
-        .unit = meta.unit,
-        .stage = [stageValue, path = option.path](const nlohmann::json& value) {
-          stageValue(path, value);
-        },
-        .clear =
-            [this, clearNotice, path = option.path]() {
-              (void)m_store.remove(path);
-              clearNotice();
-              requestRebuild();
-            },
-    };
-    auto control = schema_form::buildControl(context);
-    control->setFlexGrow(1.0F);
-    auto controlRow = ui::row({
-        .align = FlexAlign::Center,
-        .gap = Style::spaceSm * scale,
-        .fillWidth = true,
-    });
-    controlRow->addChild(std::move(control));
-    row->addChild(std::move(controlRow));
+    if (!inlineBool) {
+      control->setFlexGrow(1.0F);
+      auto controlRow = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      });
+      controlRow->addChild(std::move(control));
+      row->addChild(std::move(controlRow));
+    }
 
     body.addChild(std::move(row));
     body.addChild(ui::separator({}));
@@ -3452,10 +3639,10 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
   };
 
   std::size_t visibleRows = 0;
-  std::set<std::string> curated;
   for (const schema_meta::Section& section : schema_meta::inputSections()) {
-    for (const std::string& path : section.paths) {
-      curated.insert(path);
+    const std::string tabId = section.tabId.empty() ? section.id : section.tabId;
+    if (!searching && tabId != selectedTab) {
+      continue;
     }
     Flex* body = nullptr;
     for (const std::string& path : section.paths) {
@@ -3479,20 +3666,19 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
     }
   }
 
-  Flex* additional = nullptr;
-  for (const schema::Option* option : visibleLeaves) {
-    if (option == nullptr || curated.contains(option->path)) {
-      continue;
+  if (searching || selectedTab == "other") {
+    Flex* additional = nullptr;
+    for (const schema::Option* option : additionalLeaves) {
+      const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
+      if (!matches(meta, *option)) {
+        continue;
+      }
+      if (additional == nullptr) {
+        additional = addSection(*page, "Additional", scale);
+      }
+      addOptionRow(*additional, *option, meta);
+      ++visibleRows;
     }
-    const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
-    if (!matches(meta, *option)) {
-      continue;
-    }
-    if (additional == nullptr) {
-      additional = addSection(*page, "Additional", scale);
-    }
-    addOptionRow(*additional, *option, meta);
-    ++visibleRows;
   }
 
   if (visibleRows == 0 && m_schemaError.empty()) {
@@ -3608,6 +3794,44 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     layoutLeaves.insert(layoutLeaves.end(), leaves.begin(), leaves.end());
   }
 
+  const std::string query = m_searchQuery;
+  const bool searching = !query.empty();
+  std::set<std::string> curated;
+  for (const schema_meta::Section& section : schema_meta::layoutSections()) {
+    for (const std::string& path : section.paths) {
+      curated.insert(path);
+    }
+  }
+  std::vector<const schema::Option*> additionalLeaves;
+  for (const schema::Option* option : layoutLeaves) {
+    if (!curated.contains(option->path)) {
+      additionalLeaves.push_back(option);
+    }
+  }
+
+  std::vector<TabDefinition> tabs{
+      {.id = "layout", .label = "Layout"},
+      {.id = "workspaces", .label = "Workspaces"},
+      {.id = "outputs", .label = "Outputs"},
+      {.id = "rules", .label = "Rules"},
+  };
+  std::vector<std::string> tabIds;
+  tabIds.reserve(tabs.size() + 1);
+  for (const TabDefinition& tab : tabs) {
+    tabIds.push_back(tab.id);
+  }
+  if (!additionalLeaves.empty()) {
+    tabs.push_back({.id = "other", .label = "Other"});
+    tabIds.push_back("other");
+  }
+  const std::size_t tabIndex = selectedTabIndex(Page::Layout, tabIds);
+  const std::string selectedTab = tabIds.empty() ? std::string{} : tabIds[tabIndex];
+  if (!searching) {
+    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
+      selectTab(Page::Layout, std::move(id));
+    }));
+  }
+
   std::size_t managedCount = 0;
   std::size_t pendingCount = 0;
   std::size_t inactiveCount = 0;
@@ -3704,6 +3928,7 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
+  if (!searching && selectedTab == "workspaces") {
   Flex* runtime = addSection(*page, "Runtime workspaces", scale);
   if (!m_workspacesError.empty()) {
     runtime->addChild(makeLabel(
@@ -3820,8 +4045,8 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
       "This runtime list is read-only. Workspace rules are edited in the section below.",
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
+  }
 
-  const std::string query = m_searchQuery;
   const auto matches = [&query](const schema_meta::FieldMeta& meta, const schema::Option& option) {
     if (query.empty()) {
       return true;
@@ -3918,6 +4143,31 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
               },
       }));
     }
+
+    schema_form::Context context{
+        .option = option,
+        .value = resolution.hasValue ? &resolution.value : nullptr,
+        .hasValue = resolution.hasValue,
+        .managed = m_store.contains(option.path),
+        .enabled = controlsEnabled,
+        .scale = scale,
+        .unit = meta.unit,
+        .defaultLabel = std::string(defaultLabel),
+        .stage = [stageValue, path = option.path](const nlohmann::json& value) {
+          stageValue(path, value);
+        },
+        .clear =
+            [this, clearNotice, path = option.path]() {
+              (void)m_store.remove(path);
+              clearNotice();
+              requestRebuild();
+            },
+    };
+    auto control = schema_form::buildControl(context);
+    const bool inlineBool = isInlineBoolOption(option);
+    if (inlineBool) {
+      titleRow->addChild(std::move(control));
+    }
     row->addChild(std::move(titleRow));
 
     std::string caption = option.path + "  ·  " + std::string(schema::kindName(option.kind));
@@ -3946,34 +4196,16 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
       ));
     }
 
-    schema_form::Context context{
-        .option = option,
-        .value = resolution.hasValue ? &resolution.value : nullptr,
-        .hasValue = resolution.hasValue,
-        .managed = m_store.contains(option.path),
-        .enabled = controlsEnabled,
-        .scale = scale,
-        .unit = meta.unit,
-        .defaultLabel = std::string(defaultLabel),
-        .stage = [stageValue, path = option.path](const nlohmann::json& value) {
-          stageValue(path, value);
-        },
-        .clear =
-            [this, clearNotice, path = option.path]() {
-              (void)m_store.remove(path);
-              clearNotice();
-              requestRebuild();
-            },
-    };
-    auto control = schema_form::buildControl(context);
-    control->setFlexGrow(1.0F);
-    auto controlRow = ui::row({
-        .align = FlexAlign::Center,
-        .gap = Style::spaceSm * scale,
-        .fillWidth = true,
-    });
-    controlRow->addChild(std::move(control));
-    row->addChild(std::move(controlRow));
+    if (!inlineBool) {
+      control->setFlexGrow(1.0F);
+      auto controlRow = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      });
+      controlRow->addChild(std::move(control));
+      row->addChild(std::move(controlRow));
+    }
 
     body.addChild(std::move(row));
     body.addChild(ui::separator({}));
@@ -4051,6 +4283,7 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     return summary;
   };
 
+  if (searching || selectedTab == "rules") {
   Flex* rulesSection = addSection(*page, "Workspace rules", scale);
   std::size_t inheritedRuleCount = 0;
   for (const nlohmann::json& rule : m_workspaceRules.effective) {
@@ -4607,10 +4840,12 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     rulesSection->addChild(ui::separator({}));
   }
 
-  std::set<std::string> curated;
+  }
+
   for (const schema_meta::Section& section : schema_meta::layoutSections()) {
-    for (const std::string& path : section.paths) {
-      curated.insert(path);
+    const std::string tabId = section.tabId.empty() ? section.id : section.tabId;
+    if (!searching && tabId != selectedTab) {
+      continue;
     }
     Flex* body = nullptr;
     for (const std::string& path : section.paths) {
@@ -4630,6 +4865,7 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     }
   }
 
+  if (searching || selectedTab == "outputs") {
   if (m_state.outputs.empty()) {
     Flex* outputs = addSection(*page, "Per-output layout", scale);
     outputs->addChild(makeLabel(
@@ -4682,20 +4918,21 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     }
   }
 
-  Flex* additional = nullptr;
-  for (const schema::Option* option : layoutLeaves) {
-    if (option == nullptr || curated.contains(option->path)) {
-      continue;
+  }
+
+  if (searching || selectedTab == "other") {
+    Flex* additional = nullptr;
+    for (const schema::Option* option : additionalLeaves) {
+      const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
+      if (!matches(meta, *option)) {
+        continue;
+      }
+      if (additional == nullptr) {
+        additional = addSection(*page, "Additional", scale);
+      }
+      addRow(*additional, *option, meta, resolveLayout(*option), "Default");
+      ++visibleRows;
     }
-    const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
-    if (!matches(meta, *option)) {
-      continue;
-    }
-    if (additional == nullptr) {
-      additional = addSection(*page, "Additional", scale);
-    }
-    addRow(*additional, *option, meta, resolveLayout(*option), "Default");
-    ++visibleRows;
   }
 
   if (visibleRows == 0 && m_schemaError.empty()) {
@@ -4912,6 +5149,7 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
     const bool canReset = resolution.origin == schema_values::Origin::Managed
         || resolution.origin == schema_values::Origin::PendingReset
         || resolution.origin == schema_values::Origin::NotActive;
+    const bool isAction = option.path.ends_with(".action");
 
     auto row = ui::column({
         .align = FlexAlign::Stretch,
@@ -4948,6 +5186,32 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
               },
       }));
     }
+
+    schema_form::Context context{
+        .option = option,
+        .value = resolution.hasValue ? &resolution.value : nullptr,
+        .hasValue = resolution.hasValue,
+        .managed = m_store.contains(option.path),
+        .enabled = controlsEnabled,
+        .scale = scale,
+        .unit = meta.unit,
+        .defaultLabel = "Default",
+        .placeholder = isAction ? std::string("e.g. overview-open or spawn kitty") : std::string{},
+        .stage = [stageValue, path = option.path](const nlohmann::json& value) {
+          stageValue(path, value);
+        },
+        .clear =
+            [this, clearNotice, path = option.path]() {
+              (void)m_store.remove(path);
+              clearNotice();
+              requestRebuild();
+            },
+    };
+    auto control = schema_form::buildControl(context);
+    const bool inlineBool = isInlineBoolOption(option);
+    if (inlineBool) {
+      titleRow->addChild(std::move(control));
+    }
     row->addChild(std::move(titleRow));
 
     std::string caption = option.path + "  ·  " + std::string(schema::kindName(option.kind));
@@ -4975,36 +5239,16 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
       ));
     }
 
-    const bool isAction = option.path.ends_with(".action");
-    schema_form::Context context{
-        .option = option,
-        .value = resolution.hasValue ? &resolution.value : nullptr,
-        .hasValue = resolution.hasValue,
-        .managed = m_store.contains(option.path),
-        .enabled = controlsEnabled,
-        .scale = scale,
-        .unit = meta.unit,
-        .defaultLabel = "Default",
-        .placeholder = isAction ? std::string("e.g. overview-open or spawn kitty") : std::string{},
-        .stage = [stageValue, path = option.path](const nlohmann::json& value) {
-          stageValue(path, value);
-        },
-        .clear =
-            [this, clearNotice, path = option.path]() {
-              (void)m_store.remove(path);
-              clearNotice();
-              requestRebuild();
-            },
-    };
-    auto control = schema_form::buildControl(context);
-    control->setFlexGrow(1.0F);
-    auto controlRow = ui::row({
-        .align = FlexAlign::Center,
-        .gap = Style::spaceSm * scale,
-        .fillWidth = true,
-    });
-    controlRow->addChild(std::move(control));
-    row->addChild(std::move(controlRow));
+    if (!inlineBool) {
+      control->setFlexGrow(1.0F);
+      auto controlRow = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      });
+      controlRow->addChild(std::move(control));
+      row->addChild(std::move(controlRow));
+    }
 
     body.addChild(std::move(row));
     body.addChild(ui::separator({}));
@@ -5406,10 +5650,38 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   ));
 
   const bool searching = !m_searchQuery.empty();
-  std::vector<const keybinds::Binding*> visibleBindings;
-  visibleBindings.reserve(m_keybinds.bindings.size());
+  std::vector<const keybinds::Binding*> managedBindings;
+  managedBindings.reserve(m_keybinds.bindings.size());
+  std::vector<std::string> groups;
   for (const keybinds::Binding& binding : m_keybinds.bindings) {
     if (m_keybindManagedOnly && !binding.managed) {
+      continue;
+    }
+    managedBindings.push_back(&binding);
+    if (groups.empty() || groups.back() != binding.group) {
+      groups.push_back(binding.group);
+    }
+  }
+
+  std::vector<TabDefinition> tabs{{.id = "all", .label = "All"}};
+  std::vector<std::string> tabIds{"all"};
+  for (const std::string& group : groups) {
+    tabs.push_back({.id = group, .label = group});
+    tabIds.push_back(group);
+  }
+  const std::size_t tabIndex = selectedTabIndex(Page::Keybinds, tabIds);
+  const std::string selectedTab = tabIds[tabIndex];
+  const auto storedTab = m_pageTabs.find(Page::Keybinds);
+  if (storedTab == m_pageTabs.end()
+      || std::ranges::find(tabIds, storedTab->second) == tabIds.end()) {
+    m_pageTabs[Page::Keybinds] = "all";
+  }
+
+  std::vector<const keybinds::Binding*> visibleBindings;
+  visibleBindings.reserve(managedBindings.size());
+  for (const keybinds::Binding* bindingPtr : managedBindings) {
+    const keybinds::Binding& binding = *bindingPtr;
+    if (!searching && selectedTab != "all" && binding.group != selectedTab) {
       continue;
     }
     if (searching) {
@@ -5433,7 +5705,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   if (m_keybinds.inactiveCount > 0) {
     addStatusRow(*summary, "Inactive overrides", std::to_string(m_keybinds.inactiveCount), scale);
   }
-  if (searching || m_keybindManagedOnly) {
+  if (searching || m_keybindManagedOnly || selectedTab != "all") {
     addStatusRow(
         *summary, "Showing",
         std::to_string(visibleBindings.size()) + " of " + std::to_string(m_keybinds.bindings.size()), scale
@@ -5500,6 +5772,12 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
+  if (!searching && !groups.empty()) {
+    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
+      selectTab(Page::Keybinds, std::move(id));
+    }));
+  }
+
   const auto addFooter = [&]() {
     Flex* integration = addSection(*page, "Apply", scale);
     addStatusRow(*integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale);
@@ -5550,12 +5828,16 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   }
 
   if (visibleBindings.empty()) {
-    Flex* empty = addSection(*page, "No matches", scale);
+    Flex* empty = addSection(*page, searching ? "No matches" : "No keybinds", scale);
     std::string message;
     if (searching) {
       message = "No keybinds match \"" + m_searchQuery + "\".";
-    } else {
+    } else if (selectedTab != "all") {
+      message = "No keybinds in " + selectedTab + ".";
+    } else if (m_keybindManagedOnly) {
       message = "No managed keybinds yet. Add a new managed binding above, then press Apply.";
+    } else {
+      message = "No keybinds to show.";
     }
     empty->addChild(makeLabel(message, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)));
     addFooter();
@@ -8224,6 +8506,28 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
   }));
   page->addChild(std::move(advancedFilters));
 
+  std::vector<TabDefinition> advancedTabs{
+      {.id = "all", .label = "All"},
+      {.id = "animation", .label = "Animation"},
+      {.id = "effects", .label = "Effects & theme"},
+      {.id = "rules", .label = "Rules"},
+      {.id = "system", .label = "System"},
+      {.id = "other", .label = "Other"},
+  };
+  std::vector<std::string> advancedTabIds;
+  advancedTabIds.reserve(advancedTabs.size());
+  for (const TabDefinition& tab : advancedTabs) {
+    advancedTabIds.push_back(tab.id);
+  }
+  const std::size_t advancedTabIndex = selectedTabIndex(Page::Advanced, advancedTabIds);
+  const std::string advancedTab = advancedTabIds[advancedTabIndex];
+  const bool advancedTabFilter = !searchActive && advancedTab != "all";
+  if (!searchActive) {
+    page->addChild(buildTabBar(advancedTabs, advancedTab, scale, [this](std::string id) {
+      selectTab(Page::Advanced, std::move(id));
+    }));
+  }
+
   if (!m_schemaError.empty()) {
     auto notice = ui::column({
         .align = FlexAlign::Stretch,
@@ -8365,6 +8669,34 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
               },
       }));
     }
+
+    const bool inlineBool = !reason.has_value() && isInlineBoolOption(option);
+    std::unique_ptr<Node> control;
+    if (!reason.has_value()) {
+      schema_form::Context context{
+          .option = option,
+          .value = resolution.hasValue ? &resolution.value : nullptr,
+          .hasValue = resolution.hasValue,
+          .managed = m_store.contains(option.path),
+          .enabled = effectiveOk && m_store.loaded(),
+          .scale = scale,
+          .unit = meta.unit,
+          .defaultLabel = "Default",
+          .stage = [stageValue, path = option.path](const nlohmann::json& value) {
+            stageValue(path, value);
+          },
+          .clear =
+              [this, clearNotice, path = option.path]() {
+                (void)m_store.remove(path);
+                clearNotice();
+                requestRebuild();
+              },
+      };
+      control = schema_form::buildControl(context);
+      if (inlineBool) {
+        titleRow->addChild(std::move(control));
+      }
+    }
     row->addChild(std::move(titleRow));
 
     std::string caption = option.path + "  ·  " + std::string(schema::kindName(option.kind));
@@ -8395,34 +8727,16 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
           *reason, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
       ));
     } else {
-      schema_form::Context context{
-          .option = option,
-          .value = resolution.hasValue ? &resolution.value : nullptr,
-          .hasValue = resolution.hasValue,
-          .managed = m_store.contains(option.path),
-          .enabled = effectiveOk && m_store.loaded(),
-          .scale = scale,
-          .unit = meta.unit,
-          .defaultLabel = "Default",
-          .stage = [stageValue, path = option.path](const nlohmann::json& value) {
-            stageValue(path, value);
-          },
-          .clear =
-              [this, clearNotice, path = option.path]() {
-                (void)m_store.remove(path);
-                clearNotice();
-                requestRebuild();
-              },
-      };
-      auto control = schema_form::buildControl(context);
-      control->setFlexGrow(1.0F);
-      auto controlRow = ui::row({
-          .align = FlexAlign::Center,
-          .gap = Style::spaceSm * scale,
-          .fillWidth = true,
-      });
-      controlRow->addChild(std::move(control));
-      row->addChild(std::move(controlRow));
+      if (!inlineBool) {
+        control->setFlexGrow(1.0F);
+        auto controlRow = ui::row({
+            .align = FlexAlign::Center,
+            .gap = Style::spaceSm * scale,
+            .fillWidth = true,
+        });
+        controlRow->addChild(std::move(control));
+        row->addChild(std::move(controlRow));
+      }
       if (!effectiveOk) {
         row->addChild(makeLabel(
             "Effective values unavailable; editing is disabled.", Style::fontSizeMini * scale,
@@ -8435,7 +8749,17 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
     body.addChild(ui::separator({}));
   };
 
+  std::vector<const SectionView*> tabViews;
+  tabViews.reserve(views.size());
   for (const SectionView& view : views) {
+    if (advancedTabFilter && schema_meta::advancedTabId(view.section->name) != advancedTab) {
+      continue;
+    }
+    tabViews.push_back(&view);
+  }
+
+  for (const SectionView* viewPtr : tabViews) {
+    const SectionView& view = *viewPtr;
     const AdvancedSection& section = *view.section;
 
     auto collapsible = std::make_unique<Collapsible>();
@@ -8601,10 +8925,21 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
     page->addChild(std::move(collapsible));
   }
 
-  if (views.empty()) {
+  if (tabViews.empty()) {
     Flex* empty = addSection(*page, "No schema settings", scale);
     std::string emptyMessage;
-    if (m_advancedModifiedOnly) {
+    if (advancedTabFilter) {
+      std::string tabLabel = advancedTab;
+      for (const TabDefinition& tab : advancedTabs) {
+        if (tab.id == advancedTab) {
+          tabLabel = tab.label;
+          break;
+        }
+      }
+      emptyMessage = m_advancedModifiedOnly
+          ? "No modified keys in the \"" + tabLabel + "\" tab."
+          : "No \"" + tabLabel + "\" sections are visible with the current filters.";
+    } else if (m_advancedModifiedOnly) {
       emptyMessage = query.empty() ? "No modified keys."
                                    : "No modified keys match \"" + query + "\".";
     } else if (!query.empty()) {

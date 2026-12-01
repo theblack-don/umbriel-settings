@@ -29,6 +29,8 @@ namespace schema_meta {
     std::string id;
     std::string title;
     std::vector<std::string> paths;
+    std::string tabId;
+    std::string tabTitle;
   };
 
   [[nodiscard]] const std::vector<Section>& appearanceSections();
@@ -40,6 +42,7 @@ namespace schema_meta {
   [[nodiscard]] std::optional<std::string> readOnlyReason(std::string_view path, schema::Kind kind);
   [[nodiscard]] bool isEditableKind(schema::Kind kind);
   [[nodiscard]] std::string_view sectionTitle(std::string_view section);
+  [[nodiscard]] std::string_view advancedTabId(std::string_view section);
   [[nodiscard]] SchemaCounts schemaCounts(const schema::Catalog& catalog);
   [[nodiscard]] bool matchesAdvancedQuery(
       std::string_view query, std::string_view section, const schema::Option& option

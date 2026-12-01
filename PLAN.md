@@ -82,7 +82,8 @@ Window rules, layer rules, scratchpads, effects, per-device input overrides, vis
 - **M5b (done):** behavior consistency: Not active/Staged badges, search placeholders/caret, Hot Corners search, and Keybinds bottom actions.
 - **M5c (done):** conservative visual consistency: uniform page hero/Live badge and the Displays bottom footer.
 - **M5d (done):** exhaustive page dispatch, dead plumbing removal, final docs, and status copy.
-- **M5 complete.** Next work is maintenance and follow-ups.
+- **M5 complete.**
+- **Tabbed navigation complete:** Appearance, Input, Layout & Workspaces, Keybinds, and Advanced.
 
 ## Safety
 
