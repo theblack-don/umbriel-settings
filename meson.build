@@ -61,6 +61,7 @@ app_sources = files(
   'src/app/application.cpp',
   'src/app/assets.cpp',
   'src/app/palette.cpp',
+  'src/app/schema_form.cpp',
   'src/app/window.cpp',
   'src/core/apply.cpp',
   'src/core/command.cpp',
@@ -77,8 +78,13 @@ app_sources = files(
   'src/core/ini.cpp',
   'src/core/keybinds.cpp',
   'src/core/mime_apps.cpp',
+  'src/core/schema.cpp',
+  'src/core/schema_meta.cpp',
+  'src/core/schema_values.cpp',
   'src/core/settings_store.cpp',
   'src/core/umbriel.cpp',
+  'src/core/workspace_rules.cpp',
+  'src/core/workspaces.cpp',
   'src/core/xdg.cpp',
   'src/app/shortcuts_inhibit.cpp',
 )
@@ -167,4 +173,23 @@ if build_tests
     cpp_args: ['-Wno-missing-field-initializers'],
   )
   test('desktop', desktop_test, timeout: 60)
+
+  schema_test = executable(
+    'umbriel-settings-schema-test',
+    files(
+      'tests/schema_test.cpp',
+      'src/core/command.cpp',
+      'src/core/file_io.cpp',
+      'src/core/schema.cpp',
+      'src/core/schema_meta.cpp',
+      'src/core/schema_values.cpp',
+      'src/core/settings_store.cpp',
+      'src/core/workspace_rules.cpp',
+      'src/core/workspaces.cpp',
+    ),
+    dependencies: [noctalia_ui_dep, nlohmann_dep, tomlplusplus_dep, glib_dep, gio_dep],
+    include_directories: include_directories('src'),
+    cpp_args: ['-Wno-missing-field-initializers'],
+  )
+  test('schema', schema_test, timeout: 60)
 endif

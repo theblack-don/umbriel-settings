@@ -205,6 +205,40 @@ namespace settings {
     m_dirty = true;
   }
 
+  void Store::setDoubleArray(std::string_view path, const std::vector<double>& values) {
+    const std::vector<std::string> parts = splitPath(path);
+    std::string error;
+    toml::table* parent = ensureTable(parts, error);
+    if (parent == nullptr || parts.empty()) {
+      return;
+    }
+    toml::array array;
+    for (const double value : values) {
+      array.push_back(value);
+    }
+    parent->insert_or_assign(parts.back(), std::move(array));
+    m_dirty = true;
+  }
+
+  void Store::setTableArray(std::string_view path, const std::vector<toml::table>& tables) {
+    if (tables.empty()) {
+      (void)remove(path);
+      return;
+    }
+    const std::vector<std::string> parts = splitPath(path);
+    std::string error;
+    toml::table* parent = ensureTable(parts, error);
+    if (parent == nullptr || parts.empty()) {
+      return;
+    }
+    toml::array array;
+    for (const toml::table& table : tables) {
+      array.push_back(table);
+    }
+    parent->insert_or_assign(parts.back(), std::move(array));
+    m_dirty = true;
+  }
+
   void Store::setTable(std::string_view path, toml::table table) {
     const std::vector<std::string> parts = splitPath(path);
     std::string error;
@@ -219,6 +253,11 @@ namespace settings {
   const toml::table* Store::getTable(std::string_view path) const {
     const toml::node* node = get(path);
     return node != nullptr && node->is_table() ? node->as_table() : nullptr;
+  }
+
+  const toml::array* Store::getArray(std::string_view path) const {
+    const toml::node* node = get(path);
+    return node != nullptr && node->is_array() ? node->as_array() : nullptr;
   }
 
   std::vector<std::string> Store::tableKeys(std::string_view path) const {

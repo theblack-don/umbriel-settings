@@ -8,8 +8,12 @@
 #include "core/icon_theme.h"
 #include "core/icons.h"
 #include "core/keybinds.h"
+#include "core/schema.h"
+#include "core/schema_values.h"
 #include "core/settings_store.h"
 #include "core/umbriel.h"
+#include "core/workspace_rules.h"
+#include "core/workspaces.h"
 #include "render/animation/animation_manager.h"
 #include "render/scene/input_dispatcher.h"
 #include "ui/controls/scroll_view.h"
@@ -19,8 +23,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -68,6 +74,9 @@ private:
     Appearance,
     Displays,
     Input,
+    Layout,
+    HotCorners,
+    Autostart,
     Keybinds,
     Icons,
     Cursors,
@@ -81,10 +90,11 @@ private:
     std::string_view description;
     std::string_view milestone;
     std::string_view keywords;
+    std::string_view id = {};
   };
 
   [[nodiscard]] static const PageInfo& pageInfo(Page page);
-  [[nodiscard]] static const std::array<Page, 10>& allPages();
+  [[nodiscard]] static const std::array<Page, 13>& allPages();
   [[nodiscard]] static Page pageFromId(std::string_view id);
   [[nodiscard]] static bool isContentSearchPage(Page page);
 
@@ -101,12 +111,18 @@ private:
   [[nodiscard]] std::unique_ptr<Node> buildContent(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildOverview(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildGeneralPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildAppearancePage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildInputPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildLayoutPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildHotCornersPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildAutostartPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildKeybindsPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildIconsPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildCursorsPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDefaultAppsPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDisplaysPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDisplayArrangement(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildAdvancedPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildPlaceholderPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildSearchResults(float scale);
   [[nodiscard]] bool pageMatchesSearch(const PageInfo& info) const;
@@ -127,6 +143,29 @@ private:
   void resetDefaultAppsPage();
   void reloadAppCatalog();
   void syncDefaultAppsDraft();
+  void loadSchema();
+  void refreshAppearance();
+  void captureAppearanceBaseline();
+  void resetAppearancePage();
+  void refreshInput();
+  void captureInputBaseline();
+  void resetInputPage();
+  void refreshLayout();
+  void captureLayoutBaseline();
+  void refreshOutputLayout();
+  void captureOutputLayoutBaseline();
+  void refreshWorkspaces();
+  void refreshWorkspaceRules();
+  void resetLayoutPage();
+  void refreshHotCorners();
+  void captureHotCornersBaseline();
+  void resetHotCornersPage();
+  void refreshAutostart();
+  void captureAutostartBaseline();
+  void resetAutostartPage();
+  void loadAdvancedSection(std::string_view section);
+  void clearAdvancedCaches();
+  void captureAdvancedBaseline();
   [[nodiscard]] bool hasPendingChanges() const;
   void applyChanges();
   void discardChanges();
@@ -212,6 +251,40 @@ private:
   std::string m_appsError;
   default_apps::Draft m_defaultApps;
   std::string m_expandedCategory;
+
+  schema::Catalog m_schema;
+  schema_values::Snapshot m_appearanceSnapshot;
+  std::unordered_map<std::string, nlohmann::json> m_appearanceBaseline;
+  std::string m_schemaError;
+  std::string m_appearanceError;
+  schema_values::Snapshot m_inputSnapshot;
+  std::unordered_map<std::string, nlohmann::json> m_inputBaseline;
+  std::string m_inputError;
+  schema_values::Snapshot m_layoutSnapshot;
+  std::unordered_map<std::string, nlohmann::json> m_layoutBaseline;
+  std::string m_layoutError;
+  schema_values::Snapshot m_hotCornersSnapshot;
+  std::unordered_map<std::string, nlohmann::json> m_hotCornersBaseline;
+  std::string m_hotCornersError;
+  schema_values::Snapshot m_autostartSnapshot;
+  std::string m_autostartError;
+  std::optional<nlohmann::json> m_autostartBaseline;
+  schema_values::Snapshot m_outputSnapshot;
+  std::unordered_map<std::string, nlohmann::json> m_outputBaseline;
+  std::string m_outputError;
+  workspaces::State m_workspaces;
+  std::string m_workspacesError;
+  workspace_rules::State m_workspaceRules;
+  std::string m_workspaceRulesError;
+  std::optional<nlohmann::json> m_workspaceRuleDraft;
+  std::string m_workspaceRuleEditKey;
+  std::string m_workspaceRuleError;
+  bool m_advancedShowAll = false;
+  bool m_advancedModifiedOnly = false;
+  std::set<std::string> m_advancedExpanded;
+  std::unordered_map<std::string, schema_values::Snapshot> m_advancedSnapshots;
+  std::unordered_map<std::string, std::string> m_advancedErrors;
+  std::unordered_map<std::string, nlohmann::json> m_advancedBaseline;
 
   Page m_activePage = Page::Overview;
   std::string m_searchQuery;

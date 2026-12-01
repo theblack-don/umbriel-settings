@@ -2,7 +2,7 @@
 
 A standalone settings application for the [Umbriel](https://github.com/noctalia-dev/umbriel) Wayland compositor, built with the same C++ UI framework as Noctalia Settings.
 
-> **Status: M3 complete.** General, Keybinds, Displays, Icons, Cursors, and Default Apps are live. Managed Umbriel edits are validated with `umbriel config validate`, written to `umbriel-settings.toml`, and reloaded. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`. M4 is next.
+> **Status: M4 complete.** General, Appearance, Input, Layout & Workspaces, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are live. Hot Corners provides four delayed corner actions, and Autostart edits the managed startup command list that replaces the inherited list. M5/polish is next. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
 
 ## What is here
 
@@ -61,6 +61,82 @@ The persistence model is intentionally narrow:
 - NVIDIA synchronization workaround
 
 Edits are staged. **Apply** validates and writes; **Discard** drops pending edits; **Reset Page** stages removal of all managed General keys.
+
+## Appearance page
+
+`umbriel-settings --page appearance` is driven by Umbriel's runtime schema.
+
+- Reads option metadata from `umbriel config schema --json` and effective values from `umbriel config get appearance --json`.
+- Curated sections: Window frame, Blur, Shadow, Title bar, and Tab bar.
+- Supports booleans, integers, floats, enums, strings, and string arrays. Float sliders stage on drag end; string arrays preserve order and use suggested title-bar buttons.
+- Managed values are written sparsely to `umbriel-settings.toml`. Rows show Managed, Pending reset, Not active, Inherited, Default, or Unset state.
+- **Not active** is detected only from the saved managed file versus effective values; staged edits do not briefly flip the badge.
+- Search filters rows and sections by label, path, or description.
+- **Reset Page** removes only `appearance.*` leaves from the managed file. Theme-owned `colors.*` values are never edited.
+- **Apply** uses the normal validated publish/reload flow and refreshes the effective Appearance snapshot and saved baseline afterward.
+- If the schema or effective-value query fails, the page shows the error and keeps controls read-only.
+
+## Input page
+
+`umbriel-settings --page input` is driven by the same runtime schema.
+
+- Curated sections: Keyboard, Pointer & focus, Mouse, Touchpad, Tablet, Touch, Cursor behavior, and Drag edge scroll.
+- Nullable device values use an explicit **Device default** choice. Booleans show Device default / Off / On; enums prepend Device default; numbers use Default / Custom with the scalar control only when a value exists.
+- Strings submit on Enter or focus loss; empty input returns to the device default. Acceleration profiles accept `flat`, `adaptive`, or a custom curve.
+- Float arrays accept comma or space separated numbers and report malformed input without staging it.
+- Touchpad scroll factor has a dedicated Default / Uniform / Per-axis control. Per-axis writes a table with `horizontal` and `vertical`.
+- Rows show Managed, Pending reset, Not active, Inherited, Default, or Unset state, and search filters by label, path, or description.
+- Cursor theme and size stay on the Cursors page. Per-device `[[input.device]]` rules are reported but remain file-managed.
+- **Reset Page** removes `input.*` leaves while keeping `input.cursor.theme`, `input.cursor.size`, and per-device rules.
+- **Apply** uses the normal validated publish/reload flow and refreshes the effective Input snapshot and saved baseline afterward.
+
+## Layout & Workspaces page
+
+`umbriel-settings --page layout` covers global layout, workspaces, and overview behavior.
+
+- Curated sections: Layout, Scrolling, Dwindle, Master, Stacking, Tabs, Struts, Workspaces, and Overview.
+- Layout mode, gap, extent presets, fullscreen exit behavior, struts, and the rest are read from the runtime schema and written sparsely to `umbriel-settings.toml`.
+- `new_exits_fullscreen` is a toggle-chip control. Selecting **All** writes the string `all`; selecting individual values writes an array, with an empty array when nothing is selected.
+- Per-output overrides use **Inherit** for layout mode and scrolling extent, plus workspace axis and cyclic workspace settings. Other output keys are left untouched.
+- **Runtime workspaces** are read from `umbriel workspaces --json`, grouped by output, and show Active, Focused, and Override state with layout and window counts. The list is read-only.
+- **Workspace rules** are managed as `[[workspace]]` entries. Inherited effective rules are shown read-only with an explanation of the file that owns them; duplicate selectors are rejected across effective and managed rules.
+- The focused rule editor covers layout mode, gap, struts, scrolling extent, master position and width, dwindle preserve-split, and fullscreen exit behavior. Other fields already present in a managed rule are preserved untouched.
+- Workspace inventory is managed on the Displays page.
+- Search filters rows and sections by label, path, or description, and rule cards by selector or layout summary.
+- **Reset Page** removes `layout.*`, `workspaces.*`, `overview.*`, per-output layout overrides, and managed `[[workspace]]` rules. It keeps workspace inventory, inherited rules, and other output keys.
+- **Apply** uses the normal validated publish/reload flow and refreshes the layout/output snapshots, saved baselines, runtime workspace list, and workspace rules afterward.
+
+## Advanced page
+
+`umbriel-settings --page advanced` browses the installed Umbriel schema.
+
+- Sections are collapsible and lazy: effective values load only when a section is expanded, while headers show leaf and managed counts.
+- Safe scalar types (bool, int, float, string, enum) are editable and staged through the managed file. Nullable values use Default/Inherit controls.
+- Dedicated-page keys are hidden by default. **Show dedicated-page keys** reveals them read-only with an owner reason; **Modified only** limits the page to managed or pending changes.
+- Read-only reasons distinguish theme-owned colors, file/restart-managed configuration, preset/file-managed effects, file-managed rule lists, keybind-owned globals, containers, and unsupported types.
+- Search covers labels, paths, and descriptions and auto-expands matching sections. It includes dedicated-page keys.
+- Individual managed rows can be reset. There is deliberately no page-wide Reset on Advanced.
+- **Apply** uses the normal validated publish/reload flow and refreshes the effective value caches and saved baseline afterward.
+
+## Hot Corners page
+
+`umbriel-settings --page hotcorners` configures the four screen corners.
+
+- Each corner has an enabled toggle, a delay in milliseconds, and an action string.
+- Actions accept the same Umbriel action syntax as keybinds, including `spawn <command>`.
+- Disabled corners do nothing, and an empty action is ignored even when the corner is enabled.
+- Rows show Managed, Pending reset, Not active, Inherited, Default, or Unset state with individual Reset buttons.
+- **Reset Page** removes managed `hot_corners.*` keys.
+
+## Autostart page
+
+`umbriel-settings --page autostart` edits the startup command list.
+
+- Commands run once when Umbriel starts and are stored as a managed `general.autostart` string array.
+- The managed list replaces the inherited list. The first add/remove/reorder creates a managed copy; removing the last command stores an explicit empty list that suppresses the inherited list.
+- The list editor supports free-form commands, removal, and drag reordering.
+- **Reset Page** removes the managed override and restores the inherited list after Apply.
+- Applied changes require the next Umbriel startup or restart.
 
 ## Keybinds page
 

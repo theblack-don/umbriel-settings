@@ -39,10 +39,13 @@ namespace settings {
     void setString(std::string_view path, std::string_view value);
     void setStringArray(std::string_view path, const std::vector<std::string>& values);
     void setIntArray(std::string_view path, const std::vector<int>& values);
+    void setDoubleArray(std::string_view path, const std::vector<double>& values);
+    void setTableArray(std::string_view path, const std::vector<toml::table>& tables);
     void setTable(std::string_view path, toml::table table);
     bool remove(std::string_view path);
 
     [[nodiscard]] const toml::table* getTable(std::string_view path) const;
+    [[nodiscard]] const toml::array* getArray(std::string_view path) const;
     [[nodiscard]] std::vector<std::string> tableKeys(std::string_view path) const;
 
     [[nodiscard]] std::string serialize() const;

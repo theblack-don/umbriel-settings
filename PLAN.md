@@ -72,7 +72,13 @@ Window rules, layer rules, scratchpads, effects, per-device input overrides, vis
 - **M1 (done):** managed TOML store, include editor, validation-before-write, backups, live General page, Apply/Discard/Reset Page.
 - **M2 (done):** Keybinds, Displays, and the draggable monitor arrangement viewport.
 - **M3 (done):** Icons, Cursors, Default Apps.
-- **M4 (current):** Appearance/Input/Layout/Advanced and polish.
+- **M4a (done):** Appearance page and runtime schema catalog/value foundation.
+- **M4b (done):** Input page with nullable device defaults and scroll-factor modes.
+- **M4c (done):** Layout & Workspaces page with global layout/workspaces/overview settings, per-output overrides, a read-only runtime workspace list, and managed workspace rules.
+- **M4d (done):** Advanced schema browser with lazy sections, safe scalar editing, and read-only reasons.
+- **M4e (done):** Hot Corners and Autostart.
+- **M4 complete.**
+- **M5 (next):** Polish and follow-up work.
 
 ## Safety
 
