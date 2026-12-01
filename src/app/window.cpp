@@ -2,8 +2,13 @@
 
 #include "app/shortcuts_inhibit.h"
 #include "core/apply.h"
+#include "core/external_edits.h"
+#include "core/gsettings.h"
 #include "core/log.h"
+#include "core/mime_apps.h"
+#include "core/xdg.h"
 #include "render/core/renderer.h"
+#include "render/core/texture_manager.h"
 #include "render/render_context.h"
 #include "ui/builders.h"
 #include "ui/controls/box.h"
@@ -78,6 +83,26 @@ namespace {
 
   [[nodiscard]] bool rotatedTransform(std::string_view transform) {
     return transform == "90" || transform == "270" || transform == "flipped-90" || transform == "flipped-270";
+  }
+
+  std::vector<std::filesystem::path> applicationDirs() {
+    std::vector<std::filesystem::path> directories;
+    directories.push_back(xdg::dataHome() / "applications");
+    for (const std::filesystem::path& directory : xdg::dataDirs()) {
+      directories.push_back(directory / "applications");
+    }
+    return directories;
+  }
+
+  std::string normalizedPageId(std::string_view id) {
+    std::string normalized;
+    for (const char c : id) {
+      if (c == ' ' || c == '-' || c == '_') {
+        continue;
+      }
+      normalized.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c);
+    }
+    return normalized;
   }
 
   [[nodiscard]] std::unique_ptr<Label>
@@ -296,12 +321,25 @@ const std::array<SettingsWindow::Page, 10>& SettingsWindow::allPages() {
 }
 
 SettingsWindow::Page SettingsWindow::pageFromId(std::string_view id) {
+  const std::string normalized = normalizedPageId(id);
   for (const Page page : allPages()) {
-    if (StringUtils::equalsInsensitive(pageInfo(page).title, id)) {
+    if (normalizedPageId(pageInfo(page).title) == normalized) {
       return page;
     }
   }
   return Page::Overview;
+}
+
+bool SettingsWindow::isContentSearchPage(Page page) {
+  switch (page) {
+  case Page::Keybinds:
+  case Page::Icons:
+  case Page::Cursors:
+  case Page::DefaultApps:
+    return true;
+  default:
+    return false;
+  }
 }
 
 bool SettingsWindow::initialize(
@@ -323,6 +361,9 @@ bool SettingsWindow::initialize(
   }
   m_keybindModKey = effectiveModKey().value_or("Super");
   reloadKeybinds();
+  reloadIconThemes();
+  reloadCursorThemes();
+  reloadAppCatalog();
 
   if (!m_wayland->hasXdgShell()) {
     kLog.error("the compositor does not expose xdg-shell");
@@ -597,7 +638,7 @@ std::unique_ptr<Node> SettingsWindow::buildHeader(Renderer& renderer, float scal
   header->addChild(std::move(titles));
   header->addChild(ui::spacer());
   header->addChild(makeBadge(
-      "M2 PREVIEW", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      "M3 COMPLETE", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
   ));
   header->addChild(ui::button({
       .glyph = "x",
@@ -622,10 +663,15 @@ std::unique_ptr<Node> SettingsWindow::buildFilterRow(float scale) {
       .fillWidth = true,
   });
 
+  const std::string placeholder = m_activePage == Page::Keybinds   ? "Search keybinds…"
+      : m_activePage == Page::Icons                                 ? "Search icon themes…"
+      : m_activePage == Page::Cursors                               ? "Search cursor themes…"
+      : m_activePage == Page::DefaultApps                           ? "Search default apps…"
+                                                                     : "Search settings…";
   filters->addChild(ui::input({
       .out = &m_searchInput,
       .value = m_searchQuery,
-      .placeholder = m_activePage == Page::Keybinds ? "Search keybinds…" : "Search settings…",
+      .placeholder = placeholder,
       .fontSize = Style::fontSizeBody * scale,
       .controlHeight = Style::controlHeight * scale,
       .horizontalPadding = Style::spaceSm * scale,
@@ -674,7 +720,7 @@ std::unique_ptr<Node> SettingsWindow::buildFilterRow(float scale) {
   filters->addChild(ui::button({
       .text = "Discard",
       .fontSize = Style::fontSizeCaption * scale,
-      .enabled = m_store.dirty(),
+      .enabled = hasPendingChanges(),
       .variant = ButtonVariant::Ghost,
       .minHeight = Style::controlHeightSm * scale,
       .paddingV = Style::spaceXs * scale,
@@ -685,7 +731,7 @@ std::unique_ptr<Node> SettingsWindow::buildFilterRow(float scale) {
   filters->addChild(ui::button({
       .text = "Apply",
       .fontSize = Style::fontSizeCaption * scale,
-      .enabled = m_store.dirty() && m_store.loaded(),
+      .enabled = hasPendingChanges() && m_store.loaded(),
       .variant = ButtonVariant::Primary,
       .minHeight = Style::controlHeightSm * scale,
       .paddingV = Style::spaceXs * scale,
@@ -721,15 +767,15 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
       "SETTINGS", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant), FontWeight::Bold
   ));
 
-  const bool filteringKeybinds = m_activePage == Page::Keybinds && !m_searchQuery.empty();
+  const bool filteringContent = isContentSearchPage(m_activePage) && !m_searchQuery.empty();
   std::size_t visible = 0;
   for (const Page page : allPages()) {
     const PageInfo& info = pageInfo(page);
-    if (!filteringKeybinds && !pageMatchesSearch(info)) {
+    if (!filteringContent && !pageMatchesSearch(info)) {
       continue;
     }
     ++visible;
-    const bool selected = (m_searchQuery.empty() || m_activePage == Page::Keybinds) && m_activePage == page;
+    const bool selected = (m_searchQuery.empty() || filteringContent) && m_activePage == page;
     nav->addChild(ui::button({
         .text = std::string(info.title),
         .glyph = std::string(info.glyph),
@@ -772,7 +818,7 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
       "Managed settings", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant), FontWeight::Bold
   ));
   footer->addChild(makeLabel(
-      m_store.dirty() ? "Unapplied edits — review and Apply." : "Changes validate before writing.",
+      hasPendingChanges() ? "Unapplied edits — review and Apply." : "Changes validate before writing.",
       Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
   nav->addChild(std::move(footer));
@@ -818,10 +864,19 @@ std::unique_ptr<Node> SettingsWindow::buildContent(Renderer& renderer, float sca
   content->setAlign(FlexAlign::Stretch);
   content->setGap(Style::spaceMd * scale);
 
-  if (m_activePage == Page::Keybinds) {
-    // The search field filters rows while the Keybinds page is active. Other
-    // pages keep the existing global page search.
-    content->addChild(buildKeybindsPage(renderer, scale));
+  if (isContentSearchPage(m_activePage)) {
+    // Content-search pages filter their own rows while the search field is active.
+    if (m_activePage == Page::Keybinds) {
+      content->addChild(buildKeybindsPage(renderer, scale));
+    } else if (m_activePage == Page::Icons) {
+      content->addChild(buildIconsPage(renderer, scale));
+    } else if (m_activePage == Page::Cursors) {
+      content->addChild(buildCursorsPage(renderer, scale));
+    } else if (m_activePage == Page::DefaultApps) {
+      content->addChild(buildDefaultAppsPage(renderer, scale));
+    } else {
+      content->addChild(buildPlaceholderPage(renderer, scale));
+    }
   } else if (!m_searchQuery.empty()) {
     content->addChild(buildSearchResults(scale));
   } else if (m_activePage == Page::Overview) {
@@ -932,8 +987,10 @@ std::unique_ptr<Node> SettingsWindow::buildOverview(Renderer& renderer, float sc
   addMilestoneRow(*milestones, "M1", "Managed TOML, validation, include manager, General page", "Done", scale);
   addMilestoneRow(*milestones, "M2", "Keybind editor", "Done", scale);
   addMilestoneRow(*milestones, "M2", "Displays", "Done", scale);
-  addMilestoneRow(*milestones, "M3", "Icons, Cursors, Default Apps", "Next", scale);
-  addMilestoneRow(*milestones, "M4", "Appearance, Input, Layout, Advanced schema browser", "Planned", scale);
+  addMilestoneRow(*milestones, "M3a", "Icons", "Done", scale);
+  addMilestoneRow(*milestones, "M3b", "Cursors", "Done", scale);
+  addMilestoneRow(*milestones, "M3c", "Default Apps", "Done", scale);
+  addMilestoneRow(*milestones, "M4", "Appearance, Input, Layout, Advanced schema browser", "Next", scale);
 
   if (m_showAdvanced) {
     Flex* build = addSection(*page, "Build details", scale);
@@ -1044,8 +1101,87 @@ void SettingsWindow::resetGeneralPage() {
   requestRebuild();
 }
 
+bool SettingsWindow::hasPendingChanges() const {
+  return m_store.dirty() || m_icons.dirty() || m_cursorDraft.dirty() || m_defaultApps.dirty();
+}
+
+void SettingsWindow::reloadIconThemes() {
+  m_iconThemes = icon_theme::discover(xdg::iconBaseDirs());
+  m_iconThemesLoaded = true;
+  m_iconsError = m_iconThemes.empty() ? "No icon themes were found in the XDG icon directories." : "";
+  syncIconDraft();
+}
+
+void SettingsWindow::syncIconDraft() {
+  if (m_icons.dirty()) {
+    return;
+  }
+  const icons::EffectiveTheme effective = icons::effectiveTheme(m_iconThemes);
+  m_icons.theme = effective.theme;
+  m_icons.loadedTheme = effective.theme;
+  m_icons.resetRequested = false;
+}
+
+void SettingsWindow::resetIconsPage() {
+  m_icons.reset();
+  m_applyNotice = "Icon overrides are staged for removal. Review and press Apply.";
+  m_applyNoticeError = false;
+  requestRebuild();
+}
+
+void SettingsWindow::reloadCursorThemes() {
+  m_cursorThemes = cursor_theme::discover(xdg::cursorSearchDirs());
+  m_cursorThemesLoaded = true;
+  m_cursorError = m_cursorThemes.empty() ? "No cursor themes were found in the Xcursor directories." : "";
+  syncCursorDraft();
+}
+
+void SettingsWindow::syncCursorDraft() {
+  if (m_cursorDraft.dirty()) {
+    return;
+  }
+  const cursors::Effective effective = cursors::effective(m_store, m_state);
+  m_cursorDraft.theme = effective.theme;
+  m_cursorDraft.size = std::clamp(effective.size, 1, 512);
+  m_cursorDraft.loadedTheme = effective.theme;
+  m_cursorDraft.loadedSize = m_cursorDraft.size;
+  m_cursorDraft.resetTheme = false;
+  m_cursorDraft.resetAll = false;
+}
+
+void SettingsWindow::resetCursorsPage() {
+  m_cursorDraft.resetAllValues();
+  m_applyNotice = "Cursor overrides are staged for removal. Review and press Apply.";
+  m_applyNoticeError = false;
+  requestRebuild();
+}
+
+void SettingsWindow::reloadAppCatalog() {
+  m_appCatalog = desktop_entry::discover(applicationDirs());
+  m_appsLoaded = true;
+  m_appsError = m_appCatalog.apps.empty() ? "No desktop entries were found in the XDG application directories." : "";
+  syncDefaultAppsDraft();
+}
+
+void SettingsWindow::syncDefaultAppsDraft() {
+  if (m_defaultApps.dirty()) {
+    return;
+  }
+  m_defaultApps = default_apps::load();
+}
+
+void SettingsWindow::resetDefaultAppsPage() {
+  m_defaultApps.reset();
+  m_applyNotice = "Default application overrides are staged for removal. Review and press Apply.";
+  m_applyNoticeError = false;
+  requestRebuild();
+}
+
 void SettingsWindow::discardChanges() {
   m_store.discard();
+  m_icons.discard();
+  m_cursorDraft.discard();
+  m_defaultApps.discard();
   m_applyNotice.clear();
   m_applyNoticeError = false;
   if (!m_store.loadError().empty()) {
@@ -1057,37 +1193,179 @@ void SettingsWindow::discardChanges() {
 }
 
 void SettingsWindow::applyChanges() {
-  if (!m_store.loaded() || !m_store.dirty()) {
+  if (!hasPendingChanges()) {
     return;
   }
-
-  m_applyNotice.clear();
-  m_applyNoticeError = false;
-  const settings::ApplyResult result =
-      settings::applyManagedSettings(m_state.configPath, m_state.managedPath, m_store.serialize());
-  if (!result.ok) {
-    m_applyNotice = result.error;
+  if (m_store.dirty() && !m_store.loaded()) {
+    m_applyNotice = m_storeError.empty() ? "The managed settings file is not loaded." : m_storeError;
     m_applyNoticeError = true;
-    kLog.warn("apply failed: {}", result.error);
     requestRebuild();
     return;
   }
 
-  m_store.markSaved();
-  m_state = umbriel::query(m_state.configPath);
-  m_store.setPath(m_state.managedPath);
-  if (!m_store.load(&m_storeError)) {
-    m_applyNotice = m_storeError;
-    m_applyNoticeError = true;
-  } else {
-    m_applyNotice = result.includeChanged
-        ? "Applied. The optional include was added to config.toml."
-        : "Applied and reloaded.";
-    m_applyNoticeError = false;
+  const bool hadIcons = m_icons.dirty();
+  const bool hadCursors = m_cursorDraft.dirty();
+  const bool hadDefaults = m_defaultApps.dirty();
+  const std::size_t defaultChanges = hadDefaults ? default_apps::changedCategoryCount(m_defaultApps) : 0;
+  m_applyNotice.clear();
+  m_applyNoticeError = false;
+
+  if (hadIcons) {
+    if (const std::optional<std::string> error = icons::validate(m_icons, m_iconThemes); error.has_value()) {
+      m_applyNotice = *error;
+      m_applyNoticeError = true;
+      requestRebuild();
+      return;
+    }
   }
-  m_keybindModKey = effectiveModKey().value_or("Super");
-  reloadKeybinds();
-  kLog.info("settings applied (includeChanged={})", result.includeChanged);
+  if (hadCursors) {
+    if (const std::optional<std::string> error = cursors::validate(m_cursorDraft, m_cursorThemes);
+        error.has_value()) {
+      m_applyNotice = *error;
+      m_applyNoticeError = true;
+      requestRebuild();
+      return;
+    }
+  }
+  if (hadDefaults) {
+    if (const std::optional<std::string> error = default_apps::validate(m_defaultApps, m_appCatalog);
+        error.has_value()) {
+      m_applyNotice = *error;
+      m_applyNoticeError = true;
+      requestRebuild();
+      return;
+    }
+  }
+  if (hadCursors) {
+    cursors::applyToStore(m_store, m_cursorDraft);
+  }
+
+  if (m_store.dirty()) {
+    const settings::ApplyResult validation =
+        settings::validateManagedSettings(m_state.configPath, m_state.managedPath, m_store.serialize());
+    if (!validation.ok) {
+      m_applyNotice = validation.error;
+      m_applyNoticeError = true;
+      kLog.warn("validation failed: {}", validation.error);
+      requestRebuild();
+      return;
+    }
+  }
+
+  std::vector<settings::FileEdit> externalEdits;
+  if (hadIcons) {
+    const std::vector<settings::FileEdit> edits = icons::fileEdits(m_icons);
+    externalEdits.insert(externalEdits.end(), edits.begin(), edits.end());
+  }
+  if (hadCursors) {
+    const std::vector<settings::FileEdit> edits = cursors::fileEdits(m_cursorDraft);
+    externalEdits.insert(externalEdits.end(), edits.begin(), edits.end());
+  }
+  if (hadDefaults) {
+    const std::vector<settings::FileEdit> edits = default_apps::fileEdits(m_defaultApps, m_appCatalog);
+    externalEdits.insert(externalEdits.end(), edits.begin(), edits.end());
+  }
+
+  std::vector<std::filesystem::path> written;
+  if (!externalEdits.empty()) {
+    const settings::FileEditResult fileEdits = settings::applyFileEdits(externalEdits);
+    if (!fileEdits.ok) {
+      m_applyNotice = fileEdits.error;
+      m_applyNoticeError = true;
+      kLog.warn("external theme edits failed: {}", fileEdits.error);
+      requestRebuild();
+      return;
+    }
+    written = fileEdits.written;
+  }
+
+  std::string warnings;
+  const auto applyGsettings = [&warnings](const std::vector<gsettings::Edit>& edits) {
+    for (const gsettings::Edit& edit : edits) {
+      const gsettings::Result result = edit.isInt
+          ? gsettings::applyInt(edit.schema, edit.key, edit.intValue)
+          : gsettings::applyString(edit.schema, edit.key, edit.value);
+      if (!result.ok) {
+        if (!warnings.empty()) {
+          warnings += '\n';
+        }
+        warnings += result.error;
+      }
+    }
+  };
+  if (hadIcons) {
+    applyGsettings(icons::gsettingsEdits(m_icons));
+  }
+  if (hadCursors) {
+    applyGsettings(cursors::gsettingsEdits(m_cursorDraft));
+  }
+
+  bool published = false;
+  bool includeChanged = false;
+  if (m_store.dirty()) {
+    const settings::ApplyResult result =
+        settings::publishManagedSettings(m_state.configPath, m_state.managedPath, m_store.serialize());
+    if (!result.ok) {
+      m_applyNotice = result.error;
+      m_applyNoticeError = true;
+      kLog.warn("apply failed: {}", result.error);
+      requestRebuild();
+      return;
+    }
+    published = true;
+    includeChanged = result.includeChanged;
+    m_store.markSaved();
+    m_state = umbriel::query(m_state.configPath);
+    m_store.setPath(m_state.managedPath);
+    if (!m_store.load(&m_storeError)) {
+      m_applyNotice = m_storeError;
+      m_applyNoticeError = true;
+      requestRebuild();
+      return;
+    }
+    m_keybindModKey = effectiveModKey().value_or("Super");
+    reloadKeybinds();
+  }
+
+  if (hadIcons) {
+    m_icons.markApplied();
+  }
+  if (hadCursors) {
+    m_cursorDraft.markApplied();
+  }
+  if (hadDefaults) {
+    m_defaultApps.markApplied();
+  }
+
+  std::string message;
+  if (published) {
+    message = includeChanged ? "Applied. The optional include was added to config.toml." : "Applied and reloaded.";
+  } else if (hadDefaults && !hadIcons && !hadCursors) {
+    message = "Applied default application changes.";
+  } else if (hadDefaults) {
+    message = "Applied theme and default application changes.";
+  } else if (hadIcons && hadCursors) {
+    message = "Applied icon and cursor theme changes.";
+  } else if (hadCursors) {
+    message = "Applied cursor theme changes.";
+  } else {
+    message = "Applied icon theme changes.";
+  }
+  if (hadDefaults) {
+    message += "\nDefault apps: " + std::to_string(defaultChanges) + " categories updated.";
+  }
+  if (!written.empty()) {
+    message += "\nWrote:";
+    for (const std::filesystem::path& path : written) {
+      message += "\n  " + path.string();
+    }
+  }
+  if (!warnings.empty()) {
+    message += "\nWarnings:\n" + warnings;
+  }
+  m_applyNotice = std::move(message);
+  m_applyNoticeError = false;
+  kLog.info("settings applied (includeChanged={})", includeChanged);
   requestRebuild();
 }
 
@@ -1382,7 +1660,7 @@ std::unique_ptr<Node> SettingsWindow::buildGeneralPage(Renderer& renderer, float
   actions->addChild(ui::button({
       .text = "Discard",
       .fontSize = Style::fontSizeCaption * scale,
-      .enabled = m_store.dirty(),
+      .enabled = hasPendingChanges(),
       .variant = ButtonVariant::Ghost,
       .minHeight = Style::controlHeightSm * scale,
       .paddingV = Style::spaceXs * scale,
@@ -1393,7 +1671,7 @@ std::unique_ptr<Node> SettingsWindow::buildGeneralPage(Renderer& renderer, float
   actions->addChild(ui::button({
       .text = "Apply",
       .fontSize = Style::fontSizeCaption * scale,
-      .enabled = m_store.dirty() && m_store.loaded(),
+      .enabled = hasPendingChanges() && m_store.loaded(),
       .variant = ButtonVariant::Primary,
       .minHeight = Style::controlHeightSm * scale,
       .paddingV = Style::spaceXs * scale,
@@ -1517,7 +1795,7 @@ void SettingsWindow::commitKeybindAction(std::string_view chord, std::string_vie
   const auto it = std::ranges::find_if(m_keybinds.bindings, [chord](const keybinds::Binding& binding) {
     return binding.chord == chord;
   });
-  if (it == m_keybinds.bindings.end()) {
+  if (it == m_keybinds.bindings.end() || !it->managed || it->actionShadowed) {
     return;
   }
 
@@ -1645,6 +1923,9 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   Flex* summary = addSection(*page, "Summary", scale);
   addStatusRow(*summary, "Active bindings", std::to_string(m_keybinds.bindings.size()), scale);
   addStatusRow(*summary, "Managed overrides", std::to_string(m_keybinds.managedCount), scale);
+  if (m_keybinds.inactiveCount > 0) {
+    addStatusRow(*summary, "Inactive overrides", std::to_string(m_keybinds.inactiveCount), scale);
+  }
   if (searching || m_keybindManagedOnly) {
     addStatusRow(
         *summary, "Showing",
@@ -1653,8 +1934,8 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   }
   addStatusRow(*summary, "Source", "umbriel config get keybinds --json", scale, true);
   summary->addChild(makeLabel(
-      "Inherited chords come from config.toml or another include. Editing an inherited action creates a managed "
-      "override; changing an inherited chord requires editing the file that owns that chord.",
+      "Inherited bindings are read-only in the app; changing one requires editing the file that owns it. "
+      "Managed bindings only take effect for chords that config.toml and later includes do not define.",
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
@@ -1727,7 +2008,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
     if (searching) {
       message = "No keybinds match \"" + m_searchQuery + "\".";
     } else {
-      message = "No managed keybinds yet. Edit an inherited binding or add a new one, then press Apply.";
+      message = "No managed keybinds yet. Add a new managed binding above, then press Apply.";
     }
     empty->addChild(makeLabel(message, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)));
     return page;
@@ -1744,6 +2025,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
     if (groupBody == nullptr) {
       continue;
     }
+    const bool shadowed = binding.managed && binding.actionShadowed;
 
     auto row = ui::column({
         .align = FlexAlign::Stretch,
@@ -1770,13 +2052,20 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
         keybinds::actionTitle(binding), Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface),
         FontWeight::Bold
     ));
-    titleRow->addChild(makeBadge(
-        binding.managed ? "Override" : "Inherited",
-        binding.managed ? colorSpecFromRole(ColorRole::Primary, 0.16F)
-                        : colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-        binding.managed ? colorSpecFromRole(ColorRole::Primary) : colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        scale
-    ));
+    if (shadowed) {
+      titleRow->addChild(makeBadge(
+          "Not active", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F),
+          colorSpecFromRole(ColorRole::Error), scale
+      ));
+    } else {
+      titleRow->addChild(makeBadge(
+          binding.managed ? "Override" : "Inherited",
+          binding.managed ? colorSpecFromRole(ColorRole::Primary, 0.16F)
+                          : colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
+          binding.managed ? colorSpecFromRole(ColorRole::Primary) : colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          scale
+      ));
+    }
     if (!binding.keyboardEditable) {
       titleRow->addChild(makeBadge(
           "Read-only", colorSpecFromRole(ColorRole::Secondary, 0.14F), colorSpecFromRole(ColorRole::Secondary), scale
@@ -1803,6 +2092,15 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
     if (!detail.empty()) {
       text->addChild(makeLabel(
           detail, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    if (shadowed) {
+      text->addChild(makeLabel(
+          binding.activeAction.empty()
+              ? "Umbriel is using the inherited action. This chord is also defined in config.toml or a later include."
+              : "Umbriel is using \"" + binding.activeAction
+                    + "\". This chord is also defined in config.toml or a later include.",
+          Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::Error)
       ));
     }
     top->addChild(std::move(text));
@@ -1836,21 +2134,23 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
       ));
     }
 
-    top->addChild(ui::button({
-        .text = "Edit",
-        .fontSize = Style::fontSizeMini * scale,
-        .variant = ButtonVariant::Ghost,
-        .minHeight = Style::controlHeightSm * scale,
-        .paddingV = Style::spaceXs * scale,
-        .paddingH = Style::spaceSm * scale,
-        .radius = Style::scaledRadiusMd(scale),
-        .onClick =
-            [this, chord = binding.chord, action = binding.action]() {
-              m_editingKeybindChord = chord;
-              m_editingKeybindAction = action;
-              requestRebuild();
-            },
-    }));
+    if (binding.managed && !shadowed) {
+      top->addChild(ui::button({
+          .text = "Edit",
+          .fontSize = Style::fontSizeMini * scale,
+          .variant = ButtonVariant::Ghost,
+          .minHeight = Style::controlHeightSm * scale,
+          .paddingV = Style::spaceXs * scale,
+          .paddingH = Style::spaceSm * scale,
+          .radius = Style::scaledRadiusMd(scale),
+          .onClick =
+              [this, chord = binding.chord, action = binding.action]() {
+                m_editingKeybindChord = chord;
+                m_editingKeybindAction = action;
+                requestRebuild();
+              },
+      }));
+    }
     if (binding.managed) {
       top->addChild(ui::button({
           .glyph = "trash",
@@ -1867,7 +2167,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
     }
     row->addChild(std::move(top));
 
-    if (m_editingKeybindChord == binding.chord) {
+    if (binding.managed && !shadowed && m_editingKeybindChord == binding.chord) {
       auto editRow = ui::row({
           .align = FlexAlign::Center,
           .gap = Style::spaceXs * scale,
@@ -1921,6 +2221,1318 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
     groupBody->addChild(std::move(row));
     groupBody->addChild(ui::separator({}));
   }
+
+  (void)renderer;
+  return page;
+}
+
+std::unique_ptr<Node> SettingsWindow::buildIconsPage(Renderer& renderer, float scale) {
+  auto page = ui::column({
+      .align = FlexAlign::Stretch,
+      .gap = Style::spaceMd * scale,
+  });
+
+  addGeneralNotice(*page, scale);
+
+  auto hero = ui::column({
+      .align = FlexAlign::Start,
+      .gap = Style::spaceXs * scale,
+      .configure =
+          [scale](Flex& flex) {
+            flex.setCardStyle(scale, 0.46F);
+            flex.setPadding(Style::spaceLg * scale);
+          },
+  });
+  auto heroRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+  });
+  heroRow->addChild(ui::glyph({
+      .glyph = "apps",
+      .glyphSize = 30.0F * scale,
+      .color = colorSpecFromRole(ColorRole::Primary),
+  }));
+  heroRow->addChild(makeLabel(
+      "Icons", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+  ));
+  heroRow->addChild(makeBadge(
+      "Live · M3", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+  ));
+  hero->addChild(std::move(heroRow));
+  hero->addChild(makeLabel(
+      "Icon themes are read from the XDG icon directories. Noctalia follows GSettings and GTK, while Qt and "
+      "KDE configuration is kept in sync only when those environments are detected.",
+      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  page->addChild(std::move(hero));
+
+  const icons::EffectiveTheme effective = icons::effectiveTheme(m_iconThemes);
+  const std::vector<icons::Target> detectedTargets = icons::targets();
+  const auto knownTheme = [this](std::string_view id) {
+    return std::ranges::any_of(m_iconThemes, [id](const icon_theme::Theme& theme) { return theme.id == id; });
+  };
+  const std::string query = m_searchQuery;
+  const auto matches = [&query](std::string_view id, std::string_view name) {
+    return query.empty() || StringUtils::containsInsensitive(id, query)
+        || StringUtils::containsInsensitive(name, query);
+  };
+
+  Flex* status = addSection(*page, "Status", scale);
+  addStatusRow(
+      *status, "Effective theme", effective.theme.empty() ? "System default" : effective.theme, scale
+  );
+  addStatusRow(*status, "Source", effective.source, scale);
+  addStatusRow(*status, "Themes found", std::to_string(m_iconThemes.size()), scale);
+  addStatusRow(*status, "Catalog", m_iconThemesLoaded ? "Loaded" : "Not scanned", scale);
+  if (!m_iconsError.empty()) {
+    addStatusRow(*status, "Scan", m_iconsError, scale, true);
+  }
+  for (const icons::Target& target : detectedTargets) {
+    addStatusRow(
+        *status, target.label, target.path.string() + (target.exists ? "" : "  (will create)"), scale, true
+    );
+  }
+  status->addChild(makeLabel(
+      "Noctalia uses the GTK/GSettings icon theme. Qt and KDE files are updated only when their configuration "
+      "or platform integration is present.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto rescanRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  rescanRow->addChild(ui::spacer());
+  rescanRow->addChild(ui::button({
+      .text = "Rescan themes",
+      .fontSize = Style::fontSizeCaption * scale,
+      .variant = ButtonVariant::Outline,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { reloadIconThemes(); requestRebuild(); },
+  }));
+  status->addChild(std::move(rescanRow));
+
+  Flex* themesSection = addSection(*page, "Icon themes", scale);
+  themesSection->addChild(makeLabel(
+      "Selecting a theme writes GTK settings, detected Qt/KDE targets, and the GSettings icon-theme override.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+
+  auto defaultRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .fillWidth = true,
+  });
+  defaultRow->addChild(ui::radioButton({
+      .checked = m_icons.resetRequested || (m_icons.theme.empty() && m_icons.loadedTheme.empty()),
+      .scale = scale,
+      .onChange =
+          [this](bool checked) {
+            if (!checked) {
+              return;
+            }
+            m_icons.reset();
+            m_applyNotice.clear();
+            m_applyNoticeError = false;
+            requestRebuild();
+          },
+  }));
+  auto defaultText = ui::column({
+      .align = FlexAlign::Stretch,
+      .gap = 1.0F * scale,
+      .flexGrow = 1.0F,
+  });
+  defaultText->addChild(makeLabel(
+      "System default", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+  ));
+  defaultText->addChild(makeLabel(
+      "Remove managed icon keys and reset the GSettings override.", Style::fontSizeCaption * scale,
+      colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  defaultRow->addChild(std::move(defaultText));
+  themesSection->addChild(std::move(defaultRow));
+  themesSection->addChild(ui::separator({}));
+
+  const auto addThemeRow = [&](const icon_theme::Theme* theme, std::string_view id, std::string_view name,
+                               bool missing) {
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .fillWidth = true,
+    });
+    const bool current = !missing && id == effective.theme;
+    const bool hidden = theme != nullptr && theme->hidden;
+    row->addChild(ui::radioButton({
+        .checked = !m_icons.resetRequested && m_icons.theme == id,
+        .enabled = !missing,
+        .scale = scale,
+        .onChange =
+            [this, id = std::string(id), missing](bool checked) {
+              if (!checked || missing) {
+                return;
+              }
+              m_icons.theme = id;
+              m_icons.resetRequested = false;
+              m_applyNotice.clear();
+              m_applyNoticeError = false;
+              requestRebuild();
+            },
+    }));
+
+    auto preview = ui::row({
+        .align = FlexAlign::Center,
+        .gap = 2.0F * scale,
+    });
+    struct PreviewIcon {
+      std::string_view names[4];
+      std::string_view glyph;
+    };
+    static constexpr PreviewIcon kPreviewIcons[] = {
+        {{"folder", "folder-activities", "folder-applications", "desktop"}, "folder"},
+        {{"user-home", "go-home", "home", "desktop"}, "home"},
+        {{"text-x-generic", "text-plain", "document-multiple", "document-new"}, "file-text"},
+        {{"image-x-generic", "image", "photo", "favorites"}, "photo"},
+    };
+    const icon_theme::Theme* ownTheme = nullptr;
+    if (!missing) {
+      const auto found = std::ranges::find_if(m_iconThemes, [id](const icon_theme::Theme& theme) {
+        return theme.id == id;
+      });
+      if (found != m_iconThemes.end()) {
+        ownTheme = &*found;
+      }
+    }
+    for (const PreviewIcon& icon : kPreviewIcons) {
+      std::optional<std::filesystem::path> path;
+      if (ownTheme != nullptr) {
+        for (const std::string_view candidateName : icon.names) {
+          path = icon_theme::findIconInTheme(*ownTheme, candidateName, 24, 1);
+          if (path.has_value()) {
+            break;
+          }
+        }
+      }
+      if (!path.has_value() && !missing) {
+        path = icon_theme::findIcon(m_iconThemes, id, icon.names[0], 24, 1);
+      }
+      if (path.has_value()) {
+        preview->addChild(ui::image({
+            .fit = ImageFit::Contain,
+            .width = 24.0F * scale,
+            .height = 24.0F * scale,
+            .configure =
+                [&renderer, path = *path, scale](Image& image) {
+                  image.setSourceFile(
+                      renderer, path.string(),
+                      {.targetSize = static_cast<int>(48.0F * scale), .mipmap = true}
+                  );
+                },
+        }));
+      } else {
+        preview->addChild(ui::glyph({
+            .glyph = std::string(icon.glyph),
+            .glyphSize = 16.0F * scale,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        }));
+      }
+    }
+    row->addChild(std::move(preview));
+
+    auto text = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = 1.0F * scale,
+        .flexGrow = 1.0F,
+    });
+    auto titleRow = ui::row({
+        .align = FlexAlign::Center,
+        .wrap = true,
+        .gap = Style::spaceXs * scale,
+    });
+    titleRow->addChild(makeLabel(
+        name.empty() ? id : name, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface),
+        FontWeight::Bold
+    ));
+    if (current) {
+      titleRow->addChild(makeBadge(
+          "Current", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      ));
+    }
+    if (missing) {
+      titleRow->addChild(makeBadge(
+          "Missing", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F), colorSpecFromRole(ColorRole::Error), scale
+      ));
+    }
+    if (hidden) {
+      titleRow->addChild(makeBadge(
+          "Hidden", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
+          colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+      ));
+    }
+    text->addChild(std::move(titleRow));
+    text->addChild(makeLabel(id, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)));
+    if (theme != nullptr && !theme->comment.empty()) {
+      text->addChild(makeLabel(
+          theme->comment, Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    row->addChild(std::move(text));
+    themesSection->addChild(std::move(row));
+    themesSection->addChild(ui::separator({}));
+  };
+
+  const std::string missingTheme =
+      !m_icons.theme.empty() && !knownTheme(m_icons.theme) ? m_icons.theme : std::string{};
+  const bool missingShown = !missingTheme.empty() && matches(missingTheme, missingTheme);
+  if (missingShown) {
+    addThemeRow(nullptr, missingTheme, missingTheme, true);
+  }
+
+  std::vector<const icon_theme::Theme*> visibleThemes;
+  visibleThemes.reserve(m_iconThemes.size());
+  for (const icon_theme::Theme& theme : m_iconThemes) {
+    if (theme.hidden && theme.id != effective.theme && theme.id != m_icons.theme) {
+      continue;
+    }
+    if (!matches(theme.id, theme.name.empty() ? theme.id : theme.name)) {
+      continue;
+    }
+    visibleThemes.push_back(&theme);
+  }
+  std::ranges::sort(visibleThemes, [&effective](const icon_theme::Theme* lhs, const icon_theme::Theme* rhs) {
+    const bool lhsCurrent = lhs->id == effective.theme;
+    const bool rhsCurrent = rhs->id == effective.theme;
+    if (lhsCurrent != rhsCurrent) {
+      return lhsCurrent;
+    }
+    const std::string lhsName = StringUtils::toLower(lhs->name.empty() ? lhs->id : lhs->name);
+    const std::string rhsName = StringUtils::toLower(rhs->name.empty() ? rhs->id : rhs->name);
+    if (lhsName != rhsName) {
+      return lhsName < rhsName;
+    }
+    return lhs->id < rhs->id;
+  });
+  for (const icon_theme::Theme* theme : visibleThemes) {
+    addThemeRow(theme, theme->id, theme->name.empty() ? theme->id : theme->name, false);
+  }
+
+  if (visibleThemes.empty() && !missingShown) {
+    Flex* empty = addSection(*page, "No icon themes", scale);
+    const std::string emptyMessage = !query.empty()
+        ? "No icon themes match \"" + query + "\"."
+        : (m_iconThemes.empty() ? (m_iconsError.empty() ? "No icon themes were found." : m_iconsError)
+                                : "No visible icon themes.");
+    empty->addChild(makeLabel(
+        emptyMessage, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    empty->addChild(makeLabel(
+        "Searched paths:", Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    for (const std::filesystem::path& directory : xdg::iconBaseDirs()) {
+      empty->addChild(makeLabel(
+          "  " + directory.string(), Style::fontSizeCaption * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Rescan themes",
+        .fontSize = Style::fontSizeCaption * scale,
+        .variant = ButtonVariant::Outline,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { reloadIconThemes(); requestRebuild(); },
+    }));
+    empty->addChild(std::move(actions));
+  }
+
+  Flex* integration = addSection(*page, "Apply", scale);
+  addStatusRow(*integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale);
+  integration->addChild(makeLabel(
+      "Reset Page stages removal of every managed icon key and a GSettings reset. Apply writes only the files "
+      "that are detected or configured for this session.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto actions = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  actions->addChild(ui::button({
+      .text = "Reset Page",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = true,
+      .variant = ButtonVariant::Outline,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { resetIconsPage(); },
+  }));
+  actions->addChild(ui::spacer());
+  actions->addChild(ui::button({
+      .text = "Discard",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = hasPendingChanges(),
+      .variant = ButtonVariant::Ghost,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { discardChanges(); },
+  }));
+  actions->addChild(ui::button({
+      .text = "Apply",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = hasPendingChanges() && m_store.loaded(),
+      .variant = ButtonVariant::Primary,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceMd * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { applyChanges(); },
+  }));
+  integration->addChild(std::move(actions));
+
+  (void)renderer;
+  return page;
+}
+
+std::unique_ptr<Node> SettingsWindow::buildCursorsPage(Renderer& renderer, float scale) {
+  auto page = ui::column({
+      .align = FlexAlign::Stretch,
+      .gap = Style::spaceMd * scale,
+  });
+
+  addGeneralNotice(*page, scale);
+
+  auto hero = ui::column({
+      .align = FlexAlign::Start,
+      .gap = Style::spaceXs * scale,
+      .configure =
+          [scale](Flex& flex) {
+            flex.setCardStyle(scale, 0.46F);
+            flex.setPadding(Style::spaceLg * scale);
+          },
+  });
+  auto heroRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+  });
+  heroRow->addChild(ui::glyph({
+      .glyph = "mouse",
+      .glyphSize = 30.0F * scale,
+      .color = colorSpecFromRole(ColorRole::Primary),
+  }));
+  heroRow->addChild(makeLabel(
+      "Cursors", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+  ));
+  heroRow->addChild(makeBadge(
+      "Live · M3", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+  ));
+  hero->addChild(std::move(heroRow));
+  hero->addChild(makeLabel(
+      "Umbriel owns the live cursor through [input.cursor]. GTK settings and GSettings are synced so desktop "
+      "applications follow the same theme and size.",
+      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  page->addChild(std::move(hero));
+
+  const cursors::Effective effective = cursors::effective(m_store, m_state);
+  const std::vector<cursors::Target> detectedTargets = cursors::targets();
+  const bool gsettingsAvailable = gsettings::available("org.gnome.desktop.interface", "cursor-theme");
+  const std::string query = m_searchQuery;
+  const auto knownTheme = [this](std::string_view id) {
+    return std::ranges::any_of(m_cursorThemes, [id](const cursor_theme::Theme& theme) { return theme.id == id; });
+  };
+  const auto matches = [&query](std::string_view id, std::string_view name) {
+    return query.empty() || StringUtils::containsInsensitive(id, query)
+        || StringUtils::containsInsensitive(name, query);
+  };
+  const bool systemDefaultSelected = m_cursorDraft.resetAll || m_cursorDraft.resetTheme
+      || (m_cursorDraft.theme.empty() && m_cursorDraft.loadedTheme.empty());
+  const auto systemDefaultLabel = [&]() {
+    return m_cursorDraft.resetAll || m_cursorDraft.resetTheme || m_cursorDraft.theme.empty()
+        ? std::string("System default")
+        : m_cursorDraft.theme;
+  };
+
+  const auto makePreview = [&](std::string_view themeId, std::string_view name, float box,
+                               int preferred) -> std::unique_ptr<Node> {
+    const std::optional<std::filesystem::path> path = cursor_theme::findCursor(m_cursorThemes, themeId, name);
+    if (path.has_value()) {
+      if (const std::optional<cursor_theme::Image> image = cursor_theme::load(*path, preferred);
+          image.has_value() && !image->rgba.empty() && image->width > 0 && image->height > 0) {
+        return ui::image({
+            .fit = ImageFit::Contain,
+            .width = box,
+            .height = box,
+            .configure =
+                [&renderer, data = image->rgba, width = image->width, height = image->height](Image& control) {
+                  control.setSourceRaw(
+                      renderer, data.data(), data.size(), width, height, width * 4, PixmapFormat::RGBA, true
+                  );
+                },
+        });
+      }
+    }
+    return ui::glyph({
+        .glyph = "mouse",
+        .glyphSize = box * 0.65F,
+        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+    });
+  };
+
+  Flex* status = addSection(*page, "Status", scale);
+  addStatusRow(*status, "Selected theme", systemDefaultLabel(), scale);
+  addStatusRow(
+      *status, "Effective theme", effective.theme.empty() ? "System default" : effective.theme, scale
+  );
+  addStatusRow(*status, "Theme source", effective.themeSource, scale);
+  addStatusRow(*status, "Selected size", std::to_string(m_cursorDraft.size) + " px", scale);
+  addStatusRow(
+      *status, "Effective size", std::to_string(effective.size) + " px  ·  " + effective.sizeSource, scale, true
+  );
+  addStatusRow(*status, "Themes found", std::to_string(m_cursorThemes.size()), scale);
+  addStatusRow(*status, "GSettings", gsettingsAvailable ? "Available" : "Unavailable", scale);
+  addStatusRow(*status, "Catalog", m_cursorThemesLoaded ? "Loaded" : "Not scanned", scale);
+  if (!m_cursorError.empty()) {
+    addStatusRow(*status, "Scan", m_cursorError, scale, true);
+  }
+  for (const cursors::Target& target : detectedTargets) {
+    addStatusRow(
+        *status, target.label, target.path.string() + (target.exists ? "" : "  (will create)"), scale, true
+    );
+  }
+  status->addChild(makeLabel(
+      "Umbriel exports XCURSOR_THEME and XCURSOR_SIZE at startup. Already-running Qt/X11/libXcursor "
+      "applications may keep the old environment until Umbriel restarts.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto rescanRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  rescanRow->addChild(ui::spacer());
+  rescanRow->addChild(ui::button({
+      .text = "Rescan themes",
+      .fontSize = Style::fontSizeCaption * scale,
+      .variant = ButtonVariant::Outline,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { reloadCursorThemes(); requestRebuild(); },
+  }));
+  status->addChild(std::move(rescanRow));
+
+  Flex* themesSection = addSection(*page, "Cursor themes", scale);
+  themesSection->addChild(makeLabel(
+      "Selecting a theme writes Umbriel [input.cursor], GTK cursor keys, and the GSettings cursor theme.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+
+  auto defaultRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .fillWidth = true,
+  });
+  defaultRow->addChild(ui::radioButton({
+      .checked = systemDefaultSelected,
+      .scale = scale,
+      .onChange =
+          [this](bool checked) {
+            if (!checked) {
+              return;
+            }
+            m_cursorDraft.resetThemeOnly();
+            m_applyNotice.clear();
+            m_applyNoticeError = false;
+            requestRebuild();
+          },
+  }));
+  auto defaultText = ui::column({
+      .align = FlexAlign::Stretch,
+      .gap = 1.0F * scale,
+      .flexGrow = 1.0F,
+  });
+  defaultText->addChild(makeLabel(
+      "System default", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+  ));
+  defaultText->addChild(makeLabel(
+      "Remove the managed cursor theme and reset GSettings, keeping the selected size.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  defaultRow->addChild(std::move(defaultText));
+  themesSection->addChild(std::move(defaultRow));
+  themesSection->addChild(ui::separator({}));
+
+  const auto addThemeRow = [&](const cursor_theme::Theme* theme, std::string_view id, std::string_view name,
+                               bool missing) {
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .fillWidth = true,
+    });
+    const bool current = id == effective.theme;
+    const bool staged = id == m_cursorDraft.theme && id != effective.theme;
+    row->addChild(ui::radioButton({
+        .checked = !m_cursorDraft.resetAll && !m_cursorDraft.resetTheme && m_cursorDraft.theme == id,
+        .enabled = !missing,
+        .scale = scale,
+        .onChange =
+            [this, id = std::string(id), missing](bool checked) {
+              if (!checked || missing) {
+                return;
+              }
+              if (m_cursorDraft.resetAll) {
+                m_cursorDraft.size = m_cursorDraft.loadedSize;
+              }
+              m_cursorDraft.theme = id;
+              m_cursorDraft.resetTheme = false;
+              m_cursorDraft.resetAll = false;
+              m_applyNotice.clear();
+              m_applyNoticeError = false;
+              requestRebuild();
+            },
+    }));
+
+    auto preview = ui::row({
+        .align = FlexAlign::Center,
+        .gap = 2.0F * scale,
+    });
+    static constexpr std::string_view kPreviewCursors[] = {"left_ptr", "xterm", "hand2", "watch"};
+    for (const std::string_view cursorName : kPreviewCursors) {
+      preview->addChild(makePreview(missing ? std::string_view{} : id, cursorName, 24.0F * scale, 24));
+    }
+    row->addChild(std::move(preview));
+
+    auto text = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = 1.0F * scale,
+        .flexGrow = 1.0F,
+    });
+    auto titleRow = ui::row({
+        .align = FlexAlign::Center,
+        .wrap = true,
+        .gap = Style::spaceXs * scale,
+    });
+    titleRow->addChild(makeLabel(
+        name.empty() ? id : name, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface),
+        FontWeight::Bold
+    ));
+    if (current) {
+      titleRow->addChild(makeBadge(
+          "Current", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      ));
+    }
+    if (staged) {
+      titleRow->addChild(makeBadge(
+          "Staged", colorSpecFromRole(ColorRole::Secondary, 0.16F), colorSpecFromRole(ColorRole::Secondary), scale
+      ));
+    }
+    if (missing) {
+      titleRow->addChild(makeBadge(
+          "Missing", colorSpecFromRole(ColorRole::ErrorContainer, 0.3F), colorSpecFromRole(ColorRole::Error), scale
+      ));
+    }
+    text->addChild(std::move(titleRow));
+    text->addChild(makeLabel(id, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)));
+    row->addChild(std::move(text));
+    themesSection->addChild(std::move(row));
+    themesSection->addChild(ui::separator({}));
+  };
+
+  std::vector<std::string> missingIds;
+  if (!effective.theme.empty() && !knownTheme(effective.theme)) {
+    missingIds.push_back(effective.theme);
+  }
+  if (!m_cursorDraft.theme.empty() && !knownTheme(m_cursorDraft.theme)
+      && std::ranges::find(missingIds, m_cursorDraft.theme) == missingIds.end()) {
+    missingIds.push_back(m_cursorDraft.theme);
+  }
+  std::size_t missingShown = 0;
+  for (const std::string& id : missingIds) {
+    if (matches(id, id)) {
+      addThemeRow(nullptr, id, id, true);
+      ++missingShown;
+    }
+  }
+
+  std::vector<const cursor_theme::Theme*> visibleThemes;
+  visibleThemes.reserve(m_cursorThemes.size());
+  for (const cursor_theme::Theme& theme : m_cursorThemes) {
+    if (!matches(theme.id, theme.name.empty() ? theme.id : theme.name)) {
+      continue;
+    }
+    visibleThemes.push_back(&theme);
+  }
+  std::ranges::sort(visibleThemes, [&effective, this](const cursor_theme::Theme* lhs, const cursor_theme::Theme* rhs) {
+    const bool lhsCurrent = lhs->id == effective.theme;
+    const bool rhsCurrent = rhs->id == effective.theme;
+    if (lhsCurrent != rhsCurrent) {
+      return lhsCurrent;
+    }
+    const bool lhsStaged = lhs->id == m_cursorDraft.theme && lhs->id != effective.theme;
+    const bool rhsStaged = rhs->id == m_cursorDraft.theme && rhs->id != effective.theme;
+    if (lhsStaged != rhsStaged) {
+      return lhsStaged;
+    }
+    const std::string lhsName = StringUtils::toLower(lhs->name.empty() ? lhs->id : lhs->name);
+    const std::string rhsName = StringUtils::toLower(rhs->name.empty() ? rhs->id : rhs->name);
+    if (lhsName != rhsName) {
+      return lhsName < rhsName;
+    }
+    return lhs->id < rhs->id;
+  });
+  for (const cursor_theme::Theme* theme : visibleThemes) {
+    addThemeRow(theme, theme->id, theme->name.empty() ? theme->id : theme->name, false);
+  }
+
+  if (visibleThemes.empty() && missingShown == 0) {
+    Flex* empty = addSection(*page, "No cursor themes", scale);
+    const std::string emptyMessage = !query.empty() ? "No cursor themes match \"" + query + "\"."
+        : (m_cursorThemes.empty() ? (m_cursorError.empty() ? "No cursor themes were found." : m_cursorError)
+                                  : "No visible cursor themes.");
+    empty->addChild(makeLabel(
+        emptyMessage, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    empty->addChild(makeLabel(
+        "Searched paths:", Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    for (const std::filesystem::path& directory : xdg::cursorSearchDirs()) {
+      empty->addChild(makeLabel(
+          "  " + directory.string(), Style::fontSizeCaption * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Rescan themes",
+        .fontSize = Style::fontSizeCaption * scale,
+        .variant = ButtonVariant::Outline,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { reloadCursorThemes(); requestRebuild(); },
+    }));
+    empty->addChild(std::move(actions));
+  }
+
+  Flex* sizeSection = addSection(*page, "Size", scale);
+  auto sizeRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  sizeRow->addChild(makeLabel(
+      "Cursor size", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+  ));
+  sizeRow->addChild(ui::spacer());
+  sizeRow->addChild(ui::stepper({
+      .minValue = 1,
+      .maxValue = 512,
+      .step = 1,
+      .value = m_cursorDraft.size,
+      .scale = scale,
+      .valueSuffix = " px",
+      .width = 170.0F * scale,
+      .onValueCommitted =
+          [this](int value) {
+            m_cursorDraft.setSize(std::clamp(value, 1, 512));
+            m_applyNotice.clear();
+            m_applyNoticeError = false;
+            requestRebuild();
+          },
+  }));
+  sizeSection->addChild(std::move(sizeRow));
+  sizeSection->addChild(makeLabel(
+      "Umbriel applies the managed size on config reload. GTK and GSettings receive the same value.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+
+  Flex* previewSection = addSection(*page, "Preview", scale);
+  const std::string previewTheme = m_cursorDraft.resetAll || m_cursorDraft.resetTheme || m_cursorDraft.theme.empty()
+      ? effective.theme
+      : m_cursorDraft.theme;
+  const int previewPixels = std::clamp(m_cursorDraft.size, 1, 256);
+  const float previewBox = static_cast<float>(previewPixels) * scale;
+  previewSection->addChild(makeLabel(
+      "left_ptr · " + std::to_string(m_cursorDraft.size) + " px", Style::fontSizeCaption * scale,
+      colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto preview = ui::row({
+      .align = FlexAlign::Center,
+      .justify = FlexJustify::Center,
+      .gap = Style::spaceSm * scale,
+      .padding = Style::spaceMd * scale,
+      .fill = colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.35F),
+      .radius = Style::scaledRadiusMd(scale),
+      .fillWidth = true,
+  });
+  preview->addChild(makePreview(previewTheme, "left_ptr", std::max(previewBox, 32.0F * scale), m_cursorDraft.size));
+  previewSection->addChild(std::move(preview));
+  previewSection->addChild(makeLabel(
+      "Large preview uses the selected size, with a minimum of 32 px and a maximum of 256 px for layout.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+
+  Flex* integration = addSection(*page, "Apply", scale);
+  addStatusRow(*integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale);
+  integration->addChild(makeLabel(
+      "Reset Page stages removal of the managed Umbriel cursor keys, GTK keys, and GSettings values. Apply "
+      "publishes Umbriel TOML when changed and updates GTK/GSettings externally.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto actions = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  actions->addChild(ui::button({
+      .text = "Reset Page",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = true,
+      .variant = ButtonVariant::Outline,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { resetCursorsPage(); },
+  }));
+  actions->addChild(ui::spacer());
+  actions->addChild(ui::button({
+      .text = "Discard",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = hasPendingChanges(),
+      .variant = ButtonVariant::Ghost,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { discardChanges(); },
+  }));
+  actions->addChild(ui::button({
+      .text = "Apply",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = hasPendingChanges() && m_store.loaded(),
+      .variant = ButtonVariant::Primary,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceMd * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { applyChanges(); },
+  }));
+  integration->addChild(std::move(actions));
+
+  (void)renderer;
+  return page;
+}
+
+std::unique_ptr<Node> SettingsWindow::buildDefaultAppsPage(Renderer& renderer, float scale) {
+  auto page = ui::column({
+      .align = FlexAlign::Stretch,
+      .gap = Style::spaceMd * scale,
+  });
+
+  addGeneralNotice(*page, scale);
+
+  auto hero = ui::column({
+      .align = FlexAlign::Start,
+      .gap = Style::spaceXs * scale,
+      .configure =
+          [scale](Flex& flex) {
+            flex.setCardStyle(scale, 0.46F);
+            flex.setPadding(Style::spaceLg * scale);
+          },
+  });
+  auto heroRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+  });
+  heroRow->addChild(ui::glyph({
+      .glyph = "world",
+      .glyphSize = 30.0F * scale,
+      .color = colorSpecFromRole(ColorRole::Primary),
+  }));
+  heroRow->addChild(makeLabel(
+      "Default Apps", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+  ));
+  heroRow->addChild(makeBadge(
+      "Live · M3", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+  ));
+  hero->addChild(std::move(heroRow));
+  hero->addChild(makeLabel(
+      "Only $XDG_CONFIG_HOME/mimeapps.list is written. Lower-precedence mimeapps files and desktop-entry "
+      "MIME declarations remain read-only inputs.",
+      Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  page->addChild(std::move(hero));
+
+  const std::string iconTheme = icons::effectiveTheme(m_iconThemes).theme;
+  const std::vector<std::filesystem::path> overrides = mime_apps::desktopSpecificFiles();
+  std::size_t explicitDefaults = 0;
+  for (const auto& [id, choice] : m_defaultApps.loadedChoices) {
+    (void)id;
+    if (choice.has_value()) {
+      ++explicitDefaults;
+    }
+  }
+
+  const auto choiceFor = [this](const default_apps::Category& category) {
+    if (m_defaultApps.resetRequested) {
+      return std::optional<std::string>{};
+    }
+    const auto found = m_defaultApps.choices.find(category.id);
+    return found == m_defaultApps.choices.end() ? std::optional<std::string>{} : found->second;
+  };
+  const auto appName = [this](std::string_view id) {
+    const desktop_entry::App* app = desktop_entry::find(m_appCatalog, id);
+    return app == nullptr ? std::string(id) : app->name;
+  };
+  const auto makeAppIcon = [&](const desktop_entry::App& app, float box) -> std::unique_ptr<Node> {
+    const auto imageFor = [&](const std::string& path) -> std::unique_ptr<Node> {
+      return ui::image({
+          .fit = ImageFit::Contain,
+          .width = box,
+          .height = box,
+          .configure =
+              [&renderer, path, box](Image& image) {
+                image.setSourceFile(renderer, path, {.targetSize = static_cast<int>(box * 2.0F), .mipmap = true});
+              },
+      });
+    };
+    std::error_code ec;
+    if (!app.icon.empty() && app.icon.front() == '/') {
+      if (std::filesystem::is_regular_file(app.icon, ec) && !ec) {
+        return imageFor(app.icon);
+      }
+    } else if (!app.icon.empty()) {
+      if (const std::optional<std::filesystem::path> path =
+              icon_theme::findIcon(m_iconThemes, iconTheme, app.icon, 24, 1);
+          path.has_value()) {
+        return imageFor(path->string());
+      }
+    }
+    return ui::glyph({
+        .glyph = "apps",
+        .glyphSize = box * 0.75F,
+        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+    });
+  };
+
+  Flex* status = addSection(*page, "Status", scale);
+  addStatusRow(*status, "MIME apps file", mime_apps::writablePath().string(), scale, true);
+  addStatusRow(*status, "Desktop entries", std::to_string(m_appCatalog.apps.size()), scale);
+  addStatusRow(*status, "Explicit defaults", std::to_string(explicitDefaults), scale);
+  addStatusRow(*status, "Catalog", m_appsLoaded ? "Loaded" : "Not scanned", scale);
+  if (!m_appsError.empty()) {
+    addStatusRow(*status, "Scan", m_appsError, scale, true);
+  }
+  for (const std::filesystem::path& path : overrides) {
+    addStatusRow(*status, "Override warning", path.string() + " can shadow the generic file", scale, true);
+  }
+  status->addChild(makeLabel(
+      "Desktop-specific mimeapps files take precedence over $XDG_CONFIG_HOME/mimeapps.list. This page writes "
+      "only the generic config-home file.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto rescanRow = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  rescanRow->addChild(ui::spacer());
+  rescanRow->addChild(ui::button({
+      .text = "Rescan applications",
+      .fontSize = Style::fontSizeCaption * scale,
+      .variant = ButtonVariant::Outline,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { reloadAppCatalog(); requestRebuild(); },
+  }));
+  status->addChild(std::move(rescanRow));
+
+  if (m_appCatalog.apps.empty()) {
+    Flex* emptyApps = addSection(*page, "No applications", scale);
+    emptyApps->addChild(makeLabel(
+        m_appsError.empty() ? "No desktop entries were found." : m_appsError,
+        Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    emptyApps->addChild(makeLabel(
+        "Searched paths:", Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    for (const std::filesystem::path& directory : applicationDirs()) {
+      emptyApps->addChild(makeLabel(
+          "  " + directory.string(), Style::fontSizeCaption * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Rescan applications",
+        .fontSize = Style::fontSizeCaption * scale,
+        .variant = ButtonVariant::Outline,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { reloadAppCatalog(); requestRebuild(); },
+    }));
+    emptyApps->addChild(std::move(actions));
+  }
+
+  const std::string query = m_searchQuery;
+  const bool expanded = !m_expandedCategory.empty();
+  const auto categoryMatches = [&](const default_apps::Category& category) {
+    if (query.empty()) {
+      return true;
+    }
+    const std::optional<std::string> choice = choiceFor(category);
+    const std::optional<std::string> effective = default_apps::effectiveChoice(category, m_appCatalog);
+    if (StringUtils::containsInsensitive(category.title, query)
+        || (choice.has_value() && StringUtils::containsInsensitive(*choice, query))
+        || (choice.has_value() && StringUtils::containsInsensitive(appName(*choice), query))
+        || (effective.has_value() && StringUtils::containsInsensitive(*effective, query))
+        || (effective.has_value() && StringUtils::containsInsensitive(appName(*effective), query))) {
+      return true;
+    }
+    return std::ranges::any_of(category.mimeTypes, [&query](const std::string& mime) {
+      return StringUtils::containsInsensitive(mime, query);
+    });
+  };
+
+  std::size_t visibleCategories = 0;
+  Flex* categories = addSection(*page, "Categories", scale);
+  for (const default_apps::Category& category : default_apps::categories()) {
+    if (!expanded && !categoryMatches(category)) {
+      continue;
+    }
+    ++visibleCategories;
+    const std::optional<std::string> choice = choiceFor(category);
+    const std::optional<std::string> effective = default_apps::effectiveChoice(category, m_appCatalog);
+    const bool categoryExpanded = m_expandedCategory == category.id;
+
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .fillWidth = true,
+    });
+    row->addChild(ui::glyph({
+        .glyph = category.glyph,
+        .glyphSize = 22.0F * scale,
+        .color = colorSpecFromRole(ColorRole::Primary),
+    }));
+    auto text = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = 1.0F * scale,
+        .flexGrow = 1.0F,
+    });
+    auto titleRow = ui::row({
+        .align = FlexAlign::Center,
+        .wrap = true,
+        .gap = Style::spaceXs * scale,
+    });
+    titleRow->addChild(makeLabel(
+        category.title, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+    ));
+    if (categoryExpanded) {
+      titleRow->addChild(makeBadge(
+          "Open", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      ));
+    }
+    text->addChild(std::move(titleRow));
+
+    std::string current;
+    if (choice.has_value()) {
+      const desktop_entry::App* app = desktop_entry::find(m_appCatalog, *choice);
+      current = app == nullptr ? *choice + "  (not installed)" : app->name;
+    } else if (effective.has_value()) {
+      current = "Automatic — " + appName(*effective);
+    } else {
+      current = "No associated app";
+    }
+    text->addChild(makeLabel(
+        current, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    row->addChild(std::move(text));
+    row->addChild(ui::button({
+        .text = categoryExpanded ? "Close" : "Change",
+        .fontSize = Style::fontSizeMini * scale,
+        .variant = ButtonVariant::Ghost,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick =
+            [this, id = category.id, categoryExpanded]() {
+              if (categoryExpanded) {
+                m_expandedCategory.clear();
+              } else {
+                m_expandedCategory = id;
+              }
+              requestRebuild();
+            },
+    }));
+    categories->addChild(std::move(row));
+
+    if (!categoryExpanded) {
+      categories->addChild(ui::separator({}));
+      continue;
+    }
+
+    const std::vector<std::string> associations =
+        category.mimeTypes.empty() ? std::vector<std::string>{}
+                                   : mime_apps::associationsFor(category.mimeTypes.front(), m_appCatalog);
+    const std::vector<std::string> allCandidates = default_apps::candidates(category, m_appCatalog, associations);
+    std::vector<const desktop_entry::App*> filtered;
+    for (const std::string& id : allCandidates) {
+      const desktop_entry::App* app = desktop_entry::find(m_appCatalog, id);
+      if (app == nullptr) {
+        continue;
+      }
+      if (!query.empty() && !StringUtils::containsInsensitive(app->name, query)
+          && !StringUtils::containsInsensitive(app->id, query)
+          && !StringUtils::containsInsensitive(app->genericName, query)) {
+        continue;
+      }
+      filtered.push_back(app);
+    }
+    const bool truncated = filtered.size() > 60;
+    if (truncated) {
+      filtered.resize(60);
+    }
+
+    auto picker = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceXs * scale,
+        .padding = Style::spaceMd * scale,
+        .fill = colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.3F),
+        .radius = Style::scaledRadiusMd(scale),
+        .fillWidth = true,
+    });
+    auto automatic = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .fillWidth = true,
+    });
+    automatic->addChild(ui::radioButton({
+        .checked = !choice.has_value(),
+        .scale = scale,
+        .onChange =
+            [this, categoryId = category.id](bool checked) {
+              if (!checked) {
+                return;
+              }
+              m_defaultApps.choose(categoryId, std::nullopt);
+              m_applyNotice.clear();
+              m_applyNoticeError = false;
+              requestRebuild();
+            },
+    }));
+    auto automaticText = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = 1.0F * scale,
+        .flexGrow = 1.0F,
+    });
+    automaticText->addChild(makeLabel(
+        "Automatic", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+    ));
+    automaticText->addChild(makeLabel(
+        effective.has_value() ? "Currently resolves to " + appName(*effective) + "."
+                              : "No associated application is available.",
+        Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    automatic->addChild(std::move(automaticText));
+    picker->addChild(std::move(automatic));
+    picker->addChild(ui::separator({}));
+
+    if (filtered.empty()) {
+      picker->addChild(makeLabel(
+          !query.empty() ? "No applications match \"" + query + "\"." : "No candidate applications were found.",
+          Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    for (const desktop_entry::App* app : filtered) {
+      auto candidate = ui::row({
+          .align = FlexAlign::Center,
+          .gap = Style::spaceSm * scale,
+          .paddingV = Style::spaceXs * scale,
+          .fillWidth = true,
+      });
+      candidate->addChild(ui::radioButton({
+          .checked = choice.has_value() && *choice == app->id,
+          .scale = scale,
+          .onChange =
+              [this, categoryId = category.id, appId = app->id](bool checked) {
+                if (!checked) {
+                  return;
+                }
+                m_defaultApps.choose(categoryId, appId);
+                m_applyNotice.clear();
+                m_applyNoticeError = false;
+                requestRebuild();
+              },
+      }));
+      candidate->addChild(makeAppIcon(*app, 24.0F * scale));
+      auto candidateText = ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = 1.0F * scale,
+          .flexGrow = 1.0F,
+      });
+      auto candidateTitle = ui::row({
+          .align = FlexAlign::Center,
+          .wrap = true,
+          .gap = Style::spaceXs * scale,
+      });
+      candidateTitle->addChild(makeLabel(
+          app->name, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+      ));
+      if (effective.has_value() && *effective == app->id) {
+        candidateTitle->addChild(makeBadge(
+            "Current", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+        ));
+      }
+      if (app->noDisplay) {
+        candidateTitle->addChild(makeBadge(
+            "Hidden from menus", colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
+            colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+        ));
+      }
+      if (std::ranges::find(associations, app->id) == associations.end()) {
+        candidateTitle->addChild(makeBadge(
+            "Not associated", colorSpecFromRole(ColorRole::Secondary, 0.14F),
+            colorSpecFromRole(ColorRole::Secondary), scale
+        ));
+      }
+      candidateText->addChild(std::move(candidateTitle));
+      candidateText->addChild(makeLabel(
+          app->id, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+      candidate->addChild(std::move(candidateText));
+      picker->addChild(std::move(candidate));
+      picker->addChild(ui::separator({}));
+    }
+    if (truncated) {
+      picker->addChild(makeLabel(
+          "Search to narrow.", Style::fontSizeCaption * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    categories->addChild(std::move(picker));
+    categories->addChild(ui::separator({}));
+  }
+
+  if (!expanded && visibleCategories == 0) {
+    Flex* empty = addSection(*page, "No categories", scale);
+    empty->addChild(makeLabel(
+        "No categories match \"" + query + "\".", Style::fontSizeBody * scale,
+        colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    empty->addChild(makeLabel(
+        "Application paths:", Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+    ));
+    for (const std::filesystem::path& directory : applicationDirs()) {
+      empty->addChild(makeLabel(
+          "  " + directory.string(), Style::fontSizeCaption * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      ));
+    }
+    auto actions = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    actions->addChild(ui::spacer());
+    actions->addChild(ui::button({
+        .text = "Rescan applications",
+        .fontSize = Style::fontSizeCaption * scale,
+        .variant = ButtonVariant::Outline,
+        .minHeight = Style::controlHeightSm * scale,
+        .paddingV = Style::spaceXs * scale,
+        .paddingH = Style::spaceSm * scale,
+        .radius = Style::scaledRadiusMd(scale),
+        .onClick = [this]() { reloadAppCatalog(); requestRebuild(); },
+    }));
+    empty->addChild(std::move(actions));
+  }
+
+  Flex* integration = addSection(*page, "Apply", scale);
+  addStatusRow(*integration, "Unapplied edits", hasPendingChanges() ? "Yes" : "No", scale);
+  integration->addChild(makeLabel(
+      "Reset Page stages removal of every category MIME default from $XDG_CONFIG_HOME/mimeapps.list. "
+      "Lower-precedence files are never edited, so their defaults can show through after reset.",
+      Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+  ));
+  auto actions = ui::row({
+      .align = FlexAlign::Center,
+      .gap = Style::spaceSm * scale,
+      .fillWidth = true,
+  });
+  actions->addChild(ui::button({
+      .text = "Reset Page",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = true,
+      .variant = ButtonVariant::Outline,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { resetDefaultAppsPage(); },
+  }));
+  actions->addChild(ui::spacer());
+  actions->addChild(ui::button({
+      .text = "Discard",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = hasPendingChanges(),
+      .variant = ButtonVariant::Ghost,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { discardChanges(); },
+  }));
+  actions->addChild(ui::button({
+      .text = "Apply",
+      .fontSize = Style::fontSizeCaption * scale,
+      .enabled = hasPendingChanges() && m_store.loaded(),
+      .variant = ButtonVariant::Primary,
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceMd * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { applyChanges(); },
+  }));
+  integration->addChild(std::move(actions));
 
   (void)renderer;
   return page;

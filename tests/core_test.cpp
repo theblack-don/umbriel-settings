@@ -143,6 +143,81 @@ namespace {
     expect(!reloaded.contains("appearance.corner_radius"), "store removal persists");
   }
 
+  void testBackupCollision(const std::filesystem::path& directory) {
+    const std::filesystem::path first = directory / "backup" / "gtk-3.0" / "settings.ini";
+    const std::filesystem::path second = directory / "backup" / "gtk-4.0" / "settings.ini";
+    std::filesystem::create_directories(first.parent_path());
+    std::filesystem::create_directories(second.parent_path());
+    {
+      std::ofstream out(first);
+      out << "first\n";
+    }
+    {
+      std::ofstream out(second);
+      out << "second\n";
+    }
+
+    const std::filesystem::path firstBackup = files::backupFile(first);
+    const std::filesystem::path secondBackup = files::backupFile(second);
+    expect(!firstBackup.empty() && !secondBackup.empty(), "same-basename files are backed up");
+    expect(firstBackup != secondBackup, "same-basename backups have distinct paths");
+
+    std::string firstText;
+    std::string secondText;
+    expect(files::readText(firstBackup, firstText, nullptr) && firstText == "first\n", "first backup content");
+    expect(files::readText(secondBackup, secondText, nullptr) && secondText == "second\n", "second backup content");
+  }
+
+  void testApplySplit(const std::filesystem::path& directory) {
+    if (!command::exists("umbriel")) {
+      std::cerr << "SKIP: apply split test (umbriel is not on PATH)\n";
+      return;
+    }
+
+    const std::filesystem::path config = directory / "split-config.toml";
+    const std::filesystem::path managed = directory / "split-managed.toml";
+    const std::string configText = "[include.optional]\nfiles = [\"split-managed.toml\"]\n";
+    const std::string managedText = "[general]\nxwayland = true\n";
+    {
+      std::ofstream out(config);
+      out << configText;
+    }
+    {
+      std::ofstream out(managed);
+      out << managedText;
+    }
+
+    const settings::ApplyResult invalid = settings::validateManagedSettings(
+        config, managed, "[output.DP-1]\nworkspaces = 4\nmin_workspaces = 6\n"
+    );
+    expect(!invalid.ok, "invalid candidate is rejected by validation");
+    expect(!invalid.error.empty(), "invalid candidate reports an error");
+    std::string managedAfter;
+    std::string configAfter;
+    expect(
+        files::readText(managed, managedAfter, nullptr) && managedAfter == managedText,
+        "invalid candidate leaves managed file untouched"
+    );
+    expect(
+        files::readText(config, configAfter, nullptr) && configAfter == configText,
+        "invalid candidate leaves config untouched"
+    );
+    expect(!std::filesystem::exists(directory / ".umbriel-settings.validate.toml"), "validation wrapper is removed");
+    expect(!std::filesystem::exists(directory / ".split-managed.toml.candidate"), "candidate file is removed");
+
+    const settings::ApplyResult valid =
+        settings::validateManagedSettings(config, managed, "[general]\nxwayland = false\n");
+    expect(valid.ok, "valid candidate passes validation");
+    expect(
+        files::readText(managed, managedAfter, nullptr) && managedAfter == managedText,
+        "validation leaves managed file untouched"
+    );
+    expect(
+        files::readText(config, configAfter, nullptr) && configAfter == configText,
+        "validation leaves config untouched"
+    );
+  }
+
   void testKeybindSyntax() {
     const auto superQ = keybinds::parseChord("Super+Q", "Super");
     expect(superQ.has_value(), "parses Super+Q");
@@ -170,6 +245,40 @@ namespace {
         keybinds::canonicalChord("Mod+Q", "Super") == keybinds::canonicalChord("Super+Q", "Super"),
         "canonical chord keeps Mod and Super equivalent"
     );
+  }
+
+  void testKeybindShadowing() {
+    const std::vector<keybinds::Binding> effective{
+        {.chord = "Super+Alt+D", .action = "spawn ds4u"},
+        {.chord = "Super+Alt+Z", .action = "window-close"},
+    };
+
+    const keybinds::ManagedShadow exact =
+        keybinds::classifyManagedAction(effective, "Super+Alt+D", "spawn gyro4u", "Super");
+    expect(exact.actionShadowed, "managed action is shadowed by an exact chord");
+    expect(exact.activeAction == "spawn ds4u", "shadow reports the effective action");
+
+    const keybinds::ManagedShadow same =
+        keybinds::classifyManagedAction(effective, "Super+Alt+D", "spawn ds4u", "Super");
+    expect(!same.actionShadowed, "identical managed action is not shadowed");
+
+    const keybinds::ManagedShadow canonical =
+        keybinds::classifyManagedAction(effective, "super+alt+z", "spawn gyro4u", "Super");
+    expect(canonical.actionShadowed, "canonical chord fallback detects shadowing");
+    expect(canonical.activeAction == "window-close", "canonical fallback reports the effective action");
+
+    const keybinds::ManagedShadow mod =
+        keybinds::classifyManagedAction(effective, "Mod+Alt+D", "spawn gyro4u", "Super");
+    expect(mod.actionShadowed, "Mod chord fallback detects shadowing");
+    expect(mod.activeAction == "spawn ds4u", "Mod fallback reports the effective action");
+
+    const keybinds::ManagedShadow missing =
+        keybinds::classifyManagedAction(effective, "Super+F12", "spawn gyro4u", "Super");
+    expect(!missing.actionShadowed, "a new managed chord is not shadowed");
+
+    const keybinds::ManagedShadow empty =
+        keybinds::classifyManagedAction(effective, "Super+Alt+D", "", "Super");
+    expect(!empty.actionShadowed, "a managed entry without an action is not shadowed");
   }
 
   void testKeybindStore(const std::filesystem::path& directory) {
@@ -247,8 +356,11 @@ int main() {
 
   testIncludeEditor();
   testStore(root);
+  testBackupCollision(root);
   testKeybindSyntax();
+  testKeybindShadowing();
   testKeybindStore(root);
+  testApplySplit(root);
   testApply(root);
 
   std::filesystem::remove_all(root);

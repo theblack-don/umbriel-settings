@@ -24,6 +24,8 @@ subdir('vendor/noctalia-ui')
 
 nlohmann_dep = dependency('nlohmann_json')
 tomlplusplus_dep = dependency('tomlplusplus')
+glib_dep = dependency('glib-2.0')
+gio_dep = dependency('gio-2.0')
 
 wayland_scanner = find_program('wayland-scanner')
 wayland_protocols_dep = dependency('wayland-protocols')
@@ -62,11 +64,22 @@ app_sources = files(
   'src/app/window.cpp',
   'src/core/apply.cpp',
   'src/core/command.cpp',
+  'src/core/cursor_theme.cpp',
+  'src/core/cursors.cpp',
+  'src/core/default_apps.cpp',
+  'src/core/desktop_entry.cpp',
+  'src/core/external_edits.cpp',
   'src/core/file_io.cpp',
+  'src/core/gsettings.cpp',
+  'src/core/icon_theme.cpp',
+  'src/core/icons.cpp',
   'src/core/include_manager.cpp',
+  'src/core/ini.cpp',
   'src/core/keybinds.cpp',
+  'src/core/mime_apps.cpp',
   'src/core/settings_store.cpp',
   'src/core/umbriel.cpp',
+  'src/core/xdg.cpp',
   'src/app/shortcuts_inhibit.cpp',
 )
 app_sources += [shortcuts_inhibit_header, shortcuts_inhibit_source]
@@ -76,6 +89,8 @@ app_deps = [
   noctalia_ui_codecs_dep,
   nlohmann_dep,
   tomlplusplus_dep,
+  glib_dep,
+  gio_dep,
 ]
 
 umbriel_settings = executable(
@@ -123,9 +138,33 @@ if build_tests
       'src/core/keybinds.cpp',
       'src/core/settings_store.cpp',
     ),
-    dependencies: [noctalia_ui_dep, nlohmann_dep, tomlplusplus_dep],
+    dependencies: [noctalia_ui_dep, nlohmann_dep, tomlplusplus_dep, glib_dep, gio_dep],
     include_directories: include_directories('src'),
     cpp_args: ['-Wno-missing-field-initializers'],
   )
   test('core', core_test, timeout: 60)
+
+  desktop_test = executable(
+    'umbriel-settings-desktop-test',
+    files(
+      'tests/desktop_test.cpp',
+      'src/core/cursor_theme.cpp',
+      'src/core/cursors.cpp',
+      'src/core/default_apps.cpp',
+      'src/core/desktop_entry.cpp',
+      'src/core/external_edits.cpp',
+      'src/core/file_io.cpp',
+      'src/core/gsettings.cpp',
+      'src/core/icon_theme.cpp',
+      'src/core/icons.cpp',
+      'src/core/ini.cpp',
+      'src/core/mime_apps.cpp',
+      'src/core/settings_store.cpp',
+      'src/core/xdg.cpp',
+    ),
+    dependencies: [noctalia_ui_dep, glib_dep, gio_dep, tomlplusplus_dep],
+    include_directories: include_directories('src'),
+    cpp_args: ['-Wno-missing-field-initializers'],
+  )
+  test('desktop', desktop_test, timeout: 60)
 endif

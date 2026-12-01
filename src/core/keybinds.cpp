@@ -342,6 +342,37 @@ namespace keybinds {
     return trim(spec);
   }
 
+  ManagedShadow classifyManagedAction(
+      const std::vector<Binding>& effective,
+      std::string_view managedChord,
+      std::string_view managedAction,
+      std::string_view modKey
+  ) {
+    if (managedAction.empty()) {
+      return {};
+    }
+    const auto compare = [managedAction](const Binding& binding) {
+      if (binding.action == managedAction) {
+        return ManagedShadow{};
+      }
+      return ManagedShadow{.actionShadowed = true, .activeAction = binding.action};
+    };
+
+    for (const Binding& binding : effective) {
+      if (binding.chord == managedChord) {
+        return compare(binding);
+      }
+    }
+
+    const std::string canonical = canonicalChord(managedChord, modKey);
+    for (const Binding& binding : effective) {
+      if (canonicalChord(binding.chord, modKey) == canonical) {
+        return compare(binding);
+      }
+    }
+    return {};
+  }
+
   State load(const settings::Store& store, std::string_view modKey) {
     State state;
     const command::Result result =
@@ -370,12 +401,41 @@ namespace keybinds {
       return state;
     }
 
+    std::vector<Binding> effectiveBindings;
+    effectiveBindings.reserve(bindings.size());
+    for (const auto& [chord, binding] : bindings) {
+      (void)chord;
+      effectiveBindings.push_back(binding);
+    }
+
+    std::unordered_map<std::string, ManagedShadow> savedShadows;
+    if (!store.path().empty()) {
+      settings::Store saved(store.path());
+      if (saved.load()) {
+        if (const toml::table* managed = saved.getTable("keybinds"); managed != nullptr) {
+          for (const auto& [key, node] : *managed) {
+            Binding binding;
+            binding.chord = std::string(key.str());
+            fillFromToml(node, binding);
+            savedShadows.emplace(
+                binding.chord,
+                classifyManagedAction(effectiveBindings, binding.chord, binding.action, modKey)
+            );
+          }
+        }
+      }
+    }
+
     if (const toml::table* managed = store.getTable("keybinds"); managed != nullptr) {
       for (const auto& [key, node] : *managed) {
         Binding binding;
         binding.chord = std::string(key.str());
         fillFromToml(node, binding);
         binding.managed = true;
+        if (const auto shadow = savedShadows.find(binding.chord); shadow != savedShadows.end()) {
+          binding.actionShadowed = shadow->second.actionShadowed;
+          binding.activeAction = shadow->second.activeAction;
+        }
         bindings[binding.chord] = std::move(binding);
       }
     }
@@ -388,6 +448,9 @@ namespace keybinds {
       }
       if (binding.managed) {
         ++state.managedCount;
+        if (binding.actionShadowed) {
+          ++state.inactiveCount;
+        }
       }
       state.bindings.push_back(std::move(binding));
     }

@@ -86,6 +86,13 @@ namespace {
     }
   }
 
+  void parseCursor(const nlohmann::json& value, umbriel::Cursor& cursor) {
+    cursor.theme = jsonString(value, "theme", cursor.theme);
+    if (const auto size = value.find("size"); size != value.end() && size->is_number_integer()) {
+      cursor.size = size->get<int>();
+    }
+  }
+
   std::string formatRefresh(int refreshMhz) {
     if (refreshMhz <= 0) {
       return {};
@@ -272,6 +279,19 @@ namespace umbriel {
         }
       } catch (const nlohmann::json::exception&) {
         // The fallback palette covers a missing or malformed response.
+      }
+    }
+
+    const command::Result cursorResult = command::run({"umbriel", "config", "get", "input.cursor", "--json"});
+    if (cursorResult.ok() && !cursorResult.out.empty()) {
+      try {
+        const nlohmann::json document = nlohmann::json::parse(cursorResult.out);
+        if (const nlohmann::json* value = jsonValue(document, "value"); value != nullptr && value->is_object()) {
+          Cursor cursor;
+          parseCursor(*value, cursor);
+          state.cursor = std::move(cursor);
+        }
+      } catch (const nlohmann::json::exception&) {
       }
     }
 

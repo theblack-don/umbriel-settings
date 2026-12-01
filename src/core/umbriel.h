@@ -43,6 +43,11 @@ namespace umbriel {
     std::vector<OutputMode> modes;
   };
 
+  struct Cursor {
+    std::string theme;
+    int size = 24;
+  };
+
   struct General {
     std::optional<std::string> modKey;
     bool xwayland = true;
@@ -68,6 +73,7 @@ namespace umbriel {
     std::vector<Output> outputs;
     std::optional<Colors> colors;
     std::optional<General> general;
+    std::optional<Cursor> cursor;
   };
 
   [[nodiscard]] std::filesystem::path configDirectory();

@@ -5,13 +5,16 @@
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <cstring>
 #include <fcntl.h>
+#include <format>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unistd.h>
 
@@ -33,6 +36,21 @@ namespace {
     char buffer[32];
     std::strftime(buffer, sizeof(buffer), "%Y%m%d-%H%M%S", &local);
     return buffer;
+  }
+
+  std::string normalizedPath(const std::filesystem::path& path) {
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    return (ec ? path : absolute).lexically_normal().string();
+  }
+
+  std::string pathHash(std::string_view text) {
+    std::uint32_t hash = 2166136261U;
+    for (const unsigned char byte : text) {
+      hash ^= byte;
+      hash *= 16777619U;
+    }
+    return std::format("{:08x}", hash);
   }
 
   // Follow a symlink so replacing a managed path never replaces the link
@@ -165,8 +183,8 @@ namespace files {
       return {};
     }
 
-    const std::filesystem::path backup =
-        directory / (path.filename().string() + "." + timestamp() + ".bak");
+    const std::filesystem::path backup = directory
+        / (path.filename().string() + "." + timestamp() + "-" + pathHash(normalizedPath(path)) + ".bak");
     if (!writeTextAtomic(backup, content, nullptr)) {
       kLog.warn("could not back up {}", path.string());
       return {};

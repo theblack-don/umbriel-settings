@@ -11,9 +11,20 @@ namespace settings {
     bool includeChanged = false;
   };
 
-  // Validates `content` as the candidate managed settings file before touching
-  // the live configuration. On success the managed file is saved, the optional
-  // include is added if necessary, and Umbriel is asked to reload.
+  // Validates `content` against a temporary candidate and wrapper. Live config
+  // and managed files are never touched.
+  [[nodiscard]] ApplyResult validateManagedSettings(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content
+  );
+
+  // Publishes already-validated content: backups, managed file, optional
+  // include, and an optional Umbriel reload.
+  [[nodiscard]] ApplyResult publishManagedSettings(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content,
+      bool reload = true
+  );
+
+  // Convenience wrapper: validate first, then publish.
   [[nodiscard]] ApplyResult applyManagedSettings(
       const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content,
       bool reload = true

@@ -1,6 +1,12 @@
 #pragma once
 
 #include "app/assets.h"
+#include "core/cursor_theme.h"
+#include "core/cursors.h"
+#include "core/default_apps.h"
+#include "core/desktop_entry.h"
+#include "core/icon_theme.h"
+#include "core/icons.h"
 #include "core/keybinds.h"
 #include "core/settings_store.h"
 #include "core/umbriel.h"
@@ -16,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 class AnimationManager;
 class Box;
@@ -79,6 +86,7 @@ private:
   [[nodiscard]] static const PageInfo& pageInfo(Page page);
   [[nodiscard]] static const std::array<Page, 10>& allPages();
   [[nodiscard]] static Page pageFromId(std::string_view id);
+  [[nodiscard]] static bool isContentSearchPage(Page page);
 
   void destroyWindow();
   void prepareFrame(bool needsUpdate, bool needsLayout);
@@ -94,6 +102,9 @@ private:
   [[nodiscard]] std::unique_ptr<Node> buildOverview(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildGeneralPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildKeybindsPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildIconsPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildCursorsPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildDefaultAppsPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDisplaysPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDisplayArrangement(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildPlaceholderPage(Renderer& renderer, float scale);
@@ -107,6 +118,16 @@ private:
   void setGeneralBool(std::string_view path, bool value);
   void setModKey(std::string_view value);
   void resetGeneralPage();
+  void resetIconsPage();
+  void reloadIconThemes();
+  void syncIconDraft();
+  void resetCursorsPage();
+  void reloadCursorThemes();
+  void syncCursorDraft();
+  void resetDefaultAppsPage();
+  void reloadAppCatalog();
+  void syncDefaultAppsDraft();
+  [[nodiscard]] bool hasPendingChanges() const;
   void applyChanges();
   void discardChanges();
 
@@ -175,6 +196,22 @@ private:
   Input* m_keybindActionInput = nullptr;
   Input* m_keybindEditInput = nullptr;
   std::string m_keybindModKey;
+
+  std::vector<icon_theme::Theme> m_iconThemes;
+  icons::Draft m_icons;
+  bool m_iconThemesLoaded = false;
+  std::string m_iconsError;
+
+  std::vector<cursor_theme::Theme> m_cursorThemes;
+  cursors::Draft m_cursorDraft;
+  bool m_cursorThemesLoaded = false;
+  std::string m_cursorError;
+
+  desktop_entry::Catalog m_appCatalog;
+  bool m_appsLoaded = false;
+  std::string m_appsError;
+  default_apps::Draft m_defaultApps;
+  std::string m_expandedCategory;
 
   Page m_activePage = Page::Overview;
   std::string m_searchQuery;

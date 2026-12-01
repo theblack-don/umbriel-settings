@@ -71,8 +71,8 @@ Window rules, layer rules, scratchpads, effects, per-device input overrides, vis
 - **M0 (done):** standalone window, renderer, event loop, input/IME, palette, assets, Nix build/install script.
 - **M1 (done):** managed TOML store, include editor, validation-before-write, backups, live General page, Apply/Discard/Reset Page.
 - **M2 (done):** Keybinds, Displays, and the draggable monitor arrangement viewport.
-- **M3 (current):** Icons, Cursors, Default Apps.
-- **M4:** Appearance/Input/Layout/Advanced and polish.
+- **M3 (done):** Icons, Cursors, Default Apps.
+- **M4 (current):** Appearance/Input/Layout/Advanced and polish.
 
 ## Safety
 

@@ -27,6 +27,9 @@ namespace keybinds {
     std::string group;
     std::string description;
 
+    bool actionShadowed = false;
+    std::string activeAction;
+
     [[nodiscard]] bool hasRelease() const noexcept { return release.has_value() && !release->empty(); }
     [[nodiscard]] bool isSimple() const noexcept {
       return !action.empty() && !hasRelease() && repeat && !allowWhenLocked && !allowWhenInhibited
@@ -38,7 +41,20 @@ namespace keybinds {
     std::vector<Binding> bindings;
     std::string error;
     std::size_t managedCount = 0;
+    std::size_t inactiveCount = 0;
   };
+
+  struct ManagedShadow {
+    bool actionShadowed = false;
+    std::string activeAction;
+  };
+
+  [[nodiscard]] ManagedShadow classifyManagedAction(
+      const std::vector<Binding>& effective,
+      std::string_view managedChord,
+      std::string_view managedAction,
+      std::string_view modKey
+  );
 
   // Reads the merged effective [keybinds] table through
   // `umbriel config get keybinds --json`, overlays staged edits from `store`,

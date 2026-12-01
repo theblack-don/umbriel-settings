@@ -100,9 +100,8 @@ namespace {
 
 namespace settings {
 
-  ApplyResult applyManagedSettings(
-      const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content,
-      bool reloadConfig
+  ApplyResult validateManagedSettings(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content
   ) {
     ApplyResult result;
 
@@ -165,6 +164,17 @@ namespace settings {
       return result;
     }
 
+    removeTemporaryFiles();
+    result.ok = true;
+    return result;
+  }
+
+  ApplyResult publishManagedSettings(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content,
+      bool reloadConfig
+  ) {
+    ApplyResult result;
+
     // Validation passed. Keep the current files recoverable, then publish the
     // candidate and add the optional include to the real config.
     const auto configBackup = files::backupFile(configPath);
@@ -176,21 +186,18 @@ namespace settings {
       kLog.info("backed up managed settings to {}", managedBackup.string());
     }
 
+    std::string error;
     if (!files::writeTextAtomic(managedPath, content, &error)) {
-      removeTemporaryFiles();
       result.error = "Configuration validated, but the managed settings file could not be written: " + error;
       return result;
     }
 
     bool includeChanged = false;
     if (!config_edit::ensureOptionalInclude(configPath, kManagedFileName, includeChanged, error)) {
-      removeTemporaryFiles();
       result.error = "Settings were saved, but the optional include could not be added: " + error;
       return result;
     }
     result.includeChanged = includeChanged;
-
-    removeTemporaryFiles();
 
     if (reloadConfig) {
       const command::Result reload = command::run({"umbriel", "msg", "config-reload"}, std::chrono::seconds(10));
@@ -202,6 +209,17 @@ namespace settings {
 
     result.ok = true;
     return result;
+  }
+
+  ApplyResult applyManagedSettings(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath, const std::string& content,
+      bool reloadConfig
+  ) {
+    ApplyResult result = validateManagedSettings(configPath, managedPath, content);
+    if (!result.ok) {
+      return result;
+    }
+    return publishManagedSettings(configPath, managedPath, content, reloadConfig);
   }
 
 } // namespace settings
