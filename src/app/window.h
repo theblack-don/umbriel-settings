@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -293,6 +294,7 @@ private:
 
   Page m_activePage = Page::Overview;
   std::unordered_map<Page, std::string> m_pageTabs;
+  std::unordered_map<Page, std::unordered_set<std::string>> m_pageExpandedSections;
   std::string m_searchQuery;
   std::size_t m_searchCaret = 0;
   bool m_restoreSearchCaret = false;

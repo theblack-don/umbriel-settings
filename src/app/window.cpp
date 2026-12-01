@@ -26,6 +26,7 @@
 #include "ui/controls/separator.h"
 #include "ui/controls/toggle.h"
 #include "ui/palette.h"
+#include "ui/scroll_into_view.h"
 #include "ui/style.h"
 #include "core/input/key_modifiers.h"
 #include "util/string_utils.h"
@@ -299,56 +300,22 @@ namespace {
     std::string label;
   };
 
-  std::unique_ptr<Flex> buildTabBar(
+  std::unique_ptr<Flex> buildPillRow(
       const std::vector<TabDefinition>& tabs, std::string_view selectedId, float scale,
       std::function<void(std::string)> onSelect
   ) {
-    if (tabs.empty()) {
-      return ui::row({});
-    }
-
-    std::size_t selected = 0;
-    for (std::size_t i = 0; i < tabs.size(); ++i) {
-      if (tabs[i].id == selectedId) {
-        selected = i;
-        break;
-      }
-    }
-
-    if (tabs.size() <= 5) {
-      std::vector<ui::SegmentedOption> options;
-      options.reserve(tabs.size());
-      for (const TabDefinition& tab : tabs) {
-        options.push_back({.label = tab.label});
-      }
-      return ui::segmented({
-          .options = std::move(options),
-          .selectedIndex = selected,
-          .fontSize = Style::fontSizeCaption * scale,
-          .scale = scale,
-          .compact = true,
-          .width = std::max(320.0F, 96.0F * static_cast<float>(tabs.size())) * scale,
-          .onChange =
-              [tabs, onSelect = std::move(onSelect)](std::size_t index) {
-                if (index < tabs.size() && onSelect != nullptr) {
-                  onSelect(tabs[index].id);
-                }
-              },
-      });
-    }
-
     auto row = ui::row({
         .align = FlexAlign::Center,
         .wrap = true,
-        .gap = 2.0F * scale,
+        .gap = Style::spaceXs * scale,
         .fillWidth = true,
     });
     for (const TabDefinition& tab : tabs) {
       const bool active = tab.id == selectedId;
       row->addChild(ui::button({
           .text = tab.label,
-          .fontSize = Style::fontSizeBody * scale,
-          .variant = active ? ButtonVariant::TabActive : ButtonVariant::Tab,
+          .fontSize = Style::fontSizeCaption * scale,
+          .variant = active ? ButtonVariant::Primary : ButtonVariant::Default,
           .minHeight = Style::controlHeightSm * scale,
           .paddingV = Style::spaceXs * scale,
           .paddingH = Style::spaceSm * scale,
@@ -448,6 +415,120 @@ namespace {
     Flex* body = card.get();
     parent.addChild(std::move(card));
     return body;
+  }
+
+  Flex* addPillRow(Flex& parent, float scale) {
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .wrap = true,
+        .gap = Style::spaceXs * scale,
+        .fillWidth = true,
+    });
+    Flex* raw = row.get();
+    parent.addChild(std::move(row));
+    return raw;
+  }
+
+  void hideEmptyPillRow(Flex* row) {
+    if (row == nullptr || !row->children().empty()) {
+      return;
+    }
+    row->setVisible(false);
+    row->setParticipatesInLayout(false);
+  }
+
+  Flex* addCollapsibleSection(
+      Flex& parent, Flex* pillRow, std::string_view title, std::string_view key,
+      std::unordered_set<std::string>& expandedSet, float scale
+  ) {
+    const std::string sectionKey(key);
+    auto* expandedSetPtr = &expandedSet;
+
+    auto card = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceSm * scale,
+        .configure =
+            [scale](Flex& flex) {
+              flex.setCardStyle(scale, 0.42F);
+              flex.setPadding(Style::cardPadding * scale);
+            },
+    });
+
+    auto body = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceSm * scale,
+        .configure =
+            [scale](Flex& flex) { flex.setPadding(Style::spaceSm * scale, 0.0F, 0.0F, 0.0F); },
+    });
+    Flex* bodyRaw = body.get();
+
+    auto collapsible = std::make_unique<Collapsible>();
+    collapsible->setScale(scale);
+    collapsible->setHeaderPadding(Style::spaceXs, 0.0F);
+    collapsible->setHeader(makeLabel(
+        title, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+    ));
+    collapsible->setBody(std::move(body));
+    collapsible->setExpandedImmediate(expandedSetPtr->contains(sectionKey));
+
+    Button* pill = nullptr;
+    if (pillRow != nullptr) {
+      pillRow->addChild(ui::button({
+          .out = &pill,
+          .text = std::string(title),
+          .fontSize = Style::fontSizeCaption * scale,
+          .variant = expandedSetPtr->contains(sectionKey) ? ButtonVariant::Primary
+                                                         : ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm * scale,
+          .paddingV = Style::spaceXs * scale,
+          .paddingH = Style::spaceSm * scale,
+          .radius = Style::scaledRadiusMd(scale),
+      }));
+    }
+
+    Collapsible* collapsibleRaw = collapsible.get();
+    if (pill != nullptr) {
+      pill->setOnClick(
+          [expandedSetPtr, sectionKey, pill, collapsibleRaw, scale]() {
+            if (expandedSetPtr->contains(sectionKey)) {
+              expandedSetPtr->erase(sectionKey);
+              pill->setVariant(ButtonVariant::Default);
+              collapsibleRaw->setExpanded(false);
+              return;
+            }
+            expandedSetPtr->insert(sectionKey);
+            pill->setVariant(ButtonVariant::Primary);
+            collapsibleRaw->setExpandedImmediate(true);
+            if (ScrollView* scrollView = findEnclosingScrollView(collapsibleRaw)) {
+              scrollNodeToScrollViewTop(*scrollView, *collapsibleRaw, Style::spaceMd * scale);
+            }
+          }
+      );
+    }
+    collapsible->setOnToggle([expandedSetPtr, sectionKey, pill](bool expanded) {
+      if (expanded) {
+        expandedSetPtr->insert(sectionKey);
+      } else {
+        expandedSetPtr->erase(sectionKey);
+      }
+      if (pill != nullptr) {
+        pill->setVariant(expanded ? ButtonVariant::Primary : ButtonVariant::Default);
+      }
+    });
+
+    card->addChild(std::move(collapsible));
+    parent.addChild(std::move(card));
+    return bodyRaw;
+  }
+
+  Flex* addPageSection(
+      Flex& parent, Flex* pillRow, std::string_view title, std::string_view key,
+      std::unordered_set<std::string>& expandedSet, float scale, bool collapsible
+  ) {
+    if (!collapsible) {
+      return addSection(parent, title, scale);
+    }
+    return addCollapsibleSection(parent, pillRow, title, key, expandedSet, scale);
   }
 
   void addMilestoneRow(
@@ -2683,24 +2764,10 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
     }
   }
 
-  std::vector<TabDefinition> tabs;
-  std::vector<std::string> tabIds;
-  for (const schema_meta::Section& section : schema_meta::appearanceSections()) {
-    const std::string id = section.tabId.empty() ? section.id : section.tabId;
-    const std::string title = section.tabTitle.empty() ? section.title : section.tabTitle;
-    tabs.push_back({.id = id, .label = title});
-    tabIds.push_back(id);
-  }
-  if (!additionalLeaves.empty()) {
-    tabs.push_back({.id = "other", .label = "Other"});
-    tabIds.push_back("other");
-  }
-  const std::size_t tabIndex = selectedTabIndex(Page::Appearance, tabIds);
-  const std::string selectedTab = tabIds.empty() ? std::string{} : tabIds[tabIndex];
+  std::unordered_set<std::string>& expanded = m_pageExpandedSections[Page::Appearance];
+  Flex* pillRow = nullptr;
   if (!searching) {
-    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
-      selectTab(Page::Appearance, std::move(id));
-    }));
+    pillRow = addPillRow(*page, scale);
   }
 
   const bool controlsEnabled =
@@ -2960,10 +3027,6 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
 
   std::size_t visibleRows = 0;
   for (const schema_meta::Section& section : schema_meta::appearanceSections()) {
-    const std::string tabId = section.tabId.empty() ? section.id : section.tabId;
-    if (!searching && tabId != selectedTab) {
-      continue;
-    }
     Flex* body = nullptr;
     for (const std::string& path : section.paths) {
       const schema::Option* option = m_schema.find(path);
@@ -2975,14 +3038,14 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
         continue;
       }
       if (body == nullptr) {
-        body = addSection(*page, section.title, scale);
+        body = addPageSection(*page, pillRow, section.title, section.id, expanded, scale, !searching);
       }
       addOptionRow(*body, *option, meta);
       ++visibleRows;
     }
   }
 
-  if (searching || selectedTab == "other") {
+  {
     Flex* additional = nullptr;
     for (const schema::Option* option : additionalLeaves) {
       const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
@@ -2990,12 +3053,13 @@ std::unique_ptr<Node> SettingsWindow::buildAppearancePage(Renderer& renderer, fl
         continue;
       }
       if (additional == nullptr) {
-        additional = addSection(*page, "Additional", scale);
+        additional = addPageSection(*page, pillRow, "Additional", "additional", expanded, scale, !searching);
       }
       addOptionRow(*additional, *option, meta);
       ++visibleRows;
     }
   }
+  hideEmptyPillRow(pillRow);
 
   if (visibleRows == 0 && m_schemaError.empty()) {
     Flex* empty = addSection(*page, "No appearance settings", scale);
@@ -3121,27 +3185,10 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
     }
   }
 
-  std::vector<TabDefinition> tabs;
-  std::vector<std::string> tabIds;
-  std::set<std::string> seenTabs;
-  for (const schema_meta::Section& section : schema_meta::inputSections()) {
-    const std::string id = section.tabId.empty() ? section.id : section.tabId;
-    const std::string title = section.tabTitle.empty() ? section.title : section.tabTitle;
-    if (seenTabs.insert(id).second) {
-      tabs.push_back({.id = id, .label = title});
-      tabIds.push_back(id);
-    }
-  }
-  if (!additionalLeaves.empty()) {
-    tabs.push_back({.id = "other", .label = "Other"});
-    tabIds.push_back("other");
-  }
-  const std::size_t tabIndex = selectedTabIndex(Page::Input, tabIds);
-  const std::string selectedTab = tabIds.empty() ? std::string{} : tabIds[tabIndex];
+  std::unordered_set<std::string>& expanded = m_pageExpandedSections[Page::Input];
+  Flex* pillRow = nullptr;
   if (!searching) {
-    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
-      selectTab(Page::Input, std::move(id));
-    }));
+    pillRow = addPillRow(*page, scale);
   }
 
   std::size_t inputLeafCount = 0;
@@ -3640,10 +3687,6 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
 
   std::size_t visibleRows = 0;
   for (const schema_meta::Section& section : schema_meta::inputSections()) {
-    const std::string tabId = section.tabId.empty() ? section.id : section.tabId;
-    if (!searching && tabId != selectedTab) {
-      continue;
-    }
     Flex* body = nullptr;
     for (const std::string& path : section.paths) {
       const schema::Option* option = m_schema.find(path);
@@ -3655,7 +3698,7 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
         continue;
       }
       if (body == nullptr) {
-        body = addSection(*page, section.title, scale);
+        body = addPageSection(*page, pillRow, section.title, section.id, expanded, scale, !searching);
       }
       if (path == kInputScrollFactor) {
         addScrollFactorRow(*body, *option);
@@ -3666,7 +3709,7 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
     }
   }
 
-  if (searching || selectedTab == "other") {
+  {
     Flex* additional = nullptr;
     for (const schema::Option* option : additionalLeaves) {
       const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
@@ -3674,12 +3717,13 @@ std::unique_ptr<Node> SettingsWindow::buildInputPage(Renderer& renderer, float s
         continue;
       }
       if (additional == nullptr) {
-        additional = addSection(*page, "Additional", scale);
+        additional = addPageSection(*page, pillRow, "Additional", "additional", expanded, scale, !searching);
       }
       addOptionRow(*additional, *option, meta);
       ++visibleRows;
     }
   }
+  hideEmptyPillRow(pillRow);
 
   if (visibleRows == 0 && m_schemaError.empty()) {
     Flex* empty = addSection(*page, "No input settings", scale);
@@ -3809,27 +3853,10 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     }
   }
 
-  std::vector<TabDefinition> tabs{
-      {.id = "layout", .label = "Layout"},
-      {.id = "workspaces", .label = "Workspaces"},
-      {.id = "outputs", .label = "Outputs"},
-      {.id = "rules", .label = "Rules"},
-  };
-  std::vector<std::string> tabIds;
-  tabIds.reserve(tabs.size() + 1);
-  for (const TabDefinition& tab : tabs) {
-    tabIds.push_back(tab.id);
-  }
-  if (!additionalLeaves.empty()) {
-    tabs.push_back({.id = "other", .label = "Other"});
-    tabIds.push_back("other");
-  }
-  const std::size_t tabIndex = selectedTabIndex(Page::Layout, tabIds);
-  const std::string selectedTab = tabIds.empty() ? std::string{} : tabIds[tabIndex];
+  std::unordered_set<std::string>& expanded = m_pageExpandedSections[Page::Layout];
+  Flex* pillRow = nullptr;
   if (!searching) {
-    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
-      selectTab(Page::Layout, std::move(id));
-    }));
+    pillRow = addPillRow(*page, scale);
   }
 
   std::size_t managedCount = 0;
@@ -3928,8 +3955,10 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
       Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
   ));
 
-  if (!searching && selectedTab == "workspaces") {
-  Flex* runtime = addSection(*page, "Runtime workspaces", scale);
+  if (!searching) {
+  Flex* runtime = addPageSection(
+      *page, pillRow, "Runtime workspaces", "runtime-workspaces", expanded, scale, true
+  );
   if (!m_workspacesError.empty()) {
     runtime->addChild(makeLabel(
         m_workspacesError, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::Error)
@@ -4213,6 +4242,25 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
 
   std::size_t visibleRows = 0;
 
+  for (const schema_meta::Section& section : schema_meta::layoutSections()) {
+    Flex* body = nullptr;
+    for (const std::string& path : section.paths) {
+      const schema::Option* option = m_schema.find(path);
+      if (option == nullptr) {
+        continue;
+      }
+      const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
+      if (!matches(meta, *option)) {
+        continue;
+      }
+      if (body == nullptr) {
+        body = addPageSection(*page, pillRow, section.title, section.id, expanded, scale, !searching);
+      }
+      addRow(*body, *option, meta, resolveLayout(*option), "Default");
+      ++visibleRows;
+    }
+  }
+
   const auto ruleOutputLabel = [](const nlohmann::json& rule) {
     const nlohmann::json* output = jsonField(rule, "output");
     if (output != nullptr && output->is_string()) {
@@ -4283,8 +4331,10 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     return summary;
   };
 
-  if (searching || selectedTab == "rules") {
-  Flex* rulesSection = addSection(*page, "Workspace rules", scale);
+  {
+  Flex* rulesSection = addPageSection(
+      *page, pillRow, "Workspace rules", "workspace-rules", expanded, scale, !searching
+  );
   std::size_t inheritedRuleCount = 0;
   for (const nlohmann::json& rule : m_workspaceRules.effective) {
     if (!workspace_rules::isManaged(m_workspaceRules, rule)
@@ -4842,30 +4892,6 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
 
   }
 
-  for (const schema_meta::Section& section : schema_meta::layoutSections()) {
-    const std::string tabId = section.tabId.empty() ? section.id : section.tabId;
-    if (!searching && tabId != selectedTab) {
-      continue;
-    }
-    Flex* body = nullptr;
-    for (const std::string& path : section.paths) {
-      const schema::Option* option = m_schema.find(path);
-      if (option == nullptr) {
-        continue;
-      }
-      const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
-      if (!matches(meta, *option)) {
-        continue;
-      }
-      if (body == nullptr) {
-        body = addSection(*page, section.title, scale);
-      }
-      addRow(*body, *option, meta, resolveLayout(*option), "Default");
-      ++visibleRows;
-    }
-  }
-
-  if (searching || selectedTab == "outputs") {
   if (m_state.outputs.empty()) {
     Flex* outputs = addSection(*page, "Per-output layout", scale);
     outputs->addChild(makeLabel(
@@ -4885,7 +4911,8 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
         {.placeholder = "output.<name>.cyclic_workspaces", .key = "cyclic_workspaces"},
     }};
 
-    for (const umbriel::Output& output : m_state.outputs) {
+    for (std::size_t index = 0; index < m_state.outputs.size(); ++index) {
+      const umbriel::Output& output = m_state.outputs[index];
       std::vector<std::pair<schema::Option, schema_meta::FieldMeta>> rows;
       for (const OutputRowSpec& spec : kOutputRows) {
         schema::Option option;
@@ -4902,7 +4929,8 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
         continue;
       }
 
-      Flex* card = addSection(*page, output.name, scale);
+      const std::string key = "output:" + std::to_string(index) + ":" + output.name;
+      Flex* card = addPageSection(*page, pillRow, output.name, key, expanded, scale, !searching);
       std::string outputCaption = output.description.empty() ? output.name : output.description;
       if (!output.mode.empty()) {
         outputCaption += "  ·  " + output.mode;
@@ -4918,9 +4946,7 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
     }
   }
 
-  }
-
-  if (searching || selectedTab == "other") {
+  {
     Flex* additional = nullptr;
     for (const schema::Option* option : additionalLeaves) {
       const schema_meta::FieldMeta meta = schema_meta::autoMeta(option->path);
@@ -4928,12 +4954,13 @@ std::unique_ptr<Node> SettingsWindow::buildLayoutPage(Renderer& renderer, float 
         continue;
       }
       if (additional == nullptr) {
-        additional = addSection(*page, "Additional", scale);
+        additional = addPageSection(*page, pillRow, "Additional", "additional", expanded, scale, !searching);
       }
       addRow(*additional, *option, meta, resolveLayout(*option), "Default");
       ++visibleRows;
     }
   }
+  hideEmptyPillRow(pillRow);
 
   if (visibleRows == 0 && m_schemaError.empty()) {
     Flex* empty = addSection(*page, "No layout settings", scale);
@@ -5257,15 +5284,18 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
   struct Corner {
     const char* title;
     const char* prefix;
+    const char* id;
   };
   static constexpr std::array<Corner, 4> kCorners{{
-      {.title = "Top left", .prefix = "hot_corners.top_left."},
-      {.title = "Top right", .prefix = "hot_corners.top_right."},
-      {.title = "Bottom left", .prefix = "hot_corners.bottom_left."},
-      {.title = "Bottom right", .prefix = "hot_corners.bottom_right."},
+      {.title = "Top left", .prefix = "hot_corners.top_left.", .id = "top-left"},
+      {.title = "Top right", .prefix = "hot_corners.top_right.", .id = "top-right"},
+      {.title = "Bottom left", .prefix = "hot_corners.bottom_left.", .id = "bottom-left"},
+      {.title = "Bottom right", .prefix = "hot_corners.bottom_right.", .id = "bottom-right"},
   }};
 
   const std::string query = m_searchQuery;
+  const bool searching = !query.empty();
+  std::unordered_set<std::string>& expanded = m_pageExpandedSections[Page::HotCorners];
   const auto matches = [&](const schema::Option& option, std::string_view cornerTitle) {
     if (query.empty()) {
       return true;
@@ -5289,7 +5319,8 @@ std::unique_ptr<Node> SettingsWindow::buildHotCornersPage(Renderer& renderer, fl
     if (rows.empty()) {
       continue;
     }
-    Flex* card = addSection(*page, corner.title, scale);
+    const std::string key = std::string("corner-") + corner.id;
+    Flex* card = addPageSection(*page, nullptr, corner.title, key, expanded, scale, !searching);
     for (const schema::Option* option : rows) {
       addRow(*card, *option);
       ++visibleRows;
@@ -5664,16 +5695,16 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   }
 
   std::vector<TabDefinition> tabs{{.id = "all", .label = "All"}};
-  std::vector<std::string> tabIds{"all"};
+  std::vector<std::string> pillIds{"all"};
   for (const std::string& group : groups) {
     tabs.push_back({.id = group, .label = group});
-    tabIds.push_back(group);
+    pillIds.push_back(group);
   }
-  const std::size_t tabIndex = selectedTabIndex(Page::Keybinds, tabIds);
-  const std::string selectedTab = tabIds[tabIndex];
+  const std::size_t pillIndex = selectedTabIndex(Page::Keybinds, pillIds);
+  const std::string selectedTab = pillIds[pillIndex];
   const auto storedTab = m_pageTabs.find(Page::Keybinds);
   if (storedTab == m_pageTabs.end()
-      || std::ranges::find(tabIds, storedTab->second) == tabIds.end()) {
+      || std::ranges::find(pillIds, storedTab->second) == pillIds.end()) {
     m_pageTabs[Page::Keybinds] = "all";
   }
 
@@ -5773,7 +5804,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(Renderer& renderer, floa
   ));
 
   if (!searching && !groups.empty()) {
-    page->addChild(buildTabBar(tabs, selectedTab, scale, [this](std::string id) {
+    page->addChild(buildPillRow(tabs, selectedTab, scale, [this](std::string id) {
       selectTab(Page::Keybinds, std::move(id));
     }));
   }
@@ -8514,16 +8545,16 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       {.id = "system", .label = "System"},
       {.id = "other", .label = "Other"},
   };
-  std::vector<std::string> advancedTabIds;
-  advancedTabIds.reserve(advancedTabs.size());
+  std::vector<std::string> advancedPillIds;
+  advancedPillIds.reserve(advancedTabs.size());
   for (const TabDefinition& tab : advancedTabs) {
-    advancedTabIds.push_back(tab.id);
+    advancedPillIds.push_back(tab.id);
   }
-  const std::size_t advancedTabIndex = selectedTabIndex(Page::Advanced, advancedTabIds);
-  const std::string advancedTab = advancedTabIds[advancedTabIndex];
+  const std::size_t advancedPillIndex = selectedTabIndex(Page::Advanced, advancedPillIds);
+  const std::string advancedTab = advancedPillIds[advancedPillIndex];
   const bool advancedTabFilter = !searchActive && advancedTab != "all";
   if (!searchActive) {
-    page->addChild(buildTabBar(advancedTabs, advancedTab, scale, [this](std::string id) {
+    page->addChild(buildPillRow(advancedTabs, advancedTab, scale, [this](std::string id) {
       selectTab(Page::Advanced, std::move(id));
     }));
   }
@@ -8762,12 +8793,19 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
     const SectionView& view = *viewPtr;
     const AdvancedSection& section = *view.section;
 
+    auto card = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = Style::spaceSm * scale,
+        .configure =
+            [scale](Flex& flex) {
+              flex.setCardStyle(scale, 0.42F);
+              flex.setPadding(Style::cardPadding * scale);
+            },
+    });
+
     auto collapsible = std::make_unique<Collapsible>();
     collapsible->setScale(scale);
-    collapsible->setHeaderPadding(Style::spaceSm, Style::cardPadding);
-    collapsible->setFill(colorSpecFromRole(ColorRole::SurfaceContainer, 0.42F));
-    collapsible->setBorder(colorSpecFromRole(ColorRole::OutlineVariant), Style::borderWidth);
-    collapsible->setStyleRadius(Style::radiusXl, scale);
+    collapsible->setHeaderPadding(Style::spaceXs, 0.0F);
     collapsible->setOnToggle(
         [this, name = section.name](bool expanded) {
           if (expanded) {
@@ -8827,7 +8865,8 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
       auto body = ui::column({
           .align = FlexAlign::Stretch,
           .gap = Style::spaceSm * scale,
-          .padding = Style::cardPadding * scale,
+          .configure =
+              [scale](Flex& flex) { flex.setPadding(Style::spaceSm * scale, 0.0F, 0.0F, 0.0F); },
       });
 
       bool effectiveOk = true;
@@ -8922,7 +8961,8 @@ std::unique_ptr<Node> SettingsWindow::buildAdvancedPage(Renderer& renderer, floa
     }
 
     collapsible->setExpandedImmediate(view.expanded);
-    page->addChild(std::move(collapsible));
+    card->addChild(std::move(collapsible));
+    page->addChild(std::move(card));
   }
 
   if (tabViews.empty()) {

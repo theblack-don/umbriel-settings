@@ -24,15 +24,15 @@ A standalone settings application for the [Umbriel](https://github.com/noctalia-
 - Boolean toggles are right-aligned on their row title, and the content column is capped at a Noctalia-style maximum width on wide windows.
 - Long settings pages end with an Apply/Discard footer. Displays keeps Reset Displays in its Summary card and does not duplicate it in the footer.
 
-## Tabs
+## Sections and filters
 
-- Appearance, Input, Layout & Workspaces, Keybinds, and Advanced use Noctalia-style tab bars.
-- Appearance tabs are its curated sections. Input groups them into Keyboard, Pointer & mouse, Touchpad, Devices, and Cursor & scrolling. Layout uses Layout, Workspaces, Outputs, Rules, and Other when needed.
-- Keybinds starts with All, then one tab per action group in the current managed-only view. A group tab filters the list and the Showing count follows it.
-- Advanced uses All, Animation, Effects & theme, Rules, System, and Other. Other carries dedicated-page sections when Show dedicated-page keys is on.
-- The selected tab persists per page. Switching tabs scrolls the content back to the top.
-- Search ignores tabs, hides the tab bar, and searches every group. Clearing search restores the previously selected tab.
-- The Layout runtime workspace list appears in the Workspaces tab and stays hidden while searching.
+- Appearance, Input, and Layout & Workspaces show a compact jump-pill row directly under the page hero and list every section as a collapsible card. All cards start collapsed; expansion is remembered per page for the session. Clicking a pill expands its card and scrolls it to the top, and clicking a card header toggles it.
+- Hot Corners uses the same collapsible cards without jump pills.
+- Keybinds uses filter pills for All and each action group. Selecting a pill filters the list and the Showing count follows it.
+- Advanced uses category filter pills for All, Animation, Effects & theme, Rules, System, and Other, and keeps its lazy-loading schema cards.
+- Status, summary, notices, and Apply/Discard cards are always visible and never collapsible.
+- Search hides pills, searches every section, and renders matching rows in flat expanded cards. Clearing search restores the accordion and its expansion state.
+- The Layout runtime workspace list stays hidden while searching.
 
 ## Build and install with Nix
 

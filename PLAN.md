@@ -83,7 +83,7 @@ Window rules, layer rules, scratchpads, effects, per-device input overrides, vis
 - **M5c (done):** conservative visual consistency: uniform page hero/Live badge and the Displays bottom footer.
 - **M5d (done):** exhaustive page dispatch, dead plumbing removal, final docs, and status copy.
 - **M5 complete.**
-- **Tabbed navigation complete:** Appearance, Input, Layout & Workspaces, Keybinds, and Advanced.
+- **Post-M5 polish:** collapsible section cards with jump pills for Appearance, Input, and Layout & Workspaces; collapsible Hot Corners; pill filters for Keybinds and Advanced.
 
 ## Safety
 

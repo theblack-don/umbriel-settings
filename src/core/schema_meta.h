@@ -29,8 +29,6 @@ namespace schema_meta {
     std::string id;
     std::string title;
     std::vector<std::string> paths;
-    std::string tabId;
-    std::string tabTitle;
   };
 
   [[nodiscard]] const std::vector<Section>& appearanceSections();

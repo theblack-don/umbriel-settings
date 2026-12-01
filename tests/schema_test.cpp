@@ -540,8 +540,9 @@ namespace {
     expect(sections.size() == 5, "appearance section count");
 
     std::set<std::string> paths;
+    std::set<std::string> sectionIds;
     for (const schema_meta::Section& section : sections) {
-      expect(section.tabId.empty() && section.tabTitle.empty(), "appearance sections are their own tabs");
+      expect(sectionIds.insert(section.id).second, "appearance section ids are unique");
       for (const std::string& path : section.paths) {
         expect(paths.insert(path).second, "appearance section paths are unique");
         const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
@@ -564,12 +565,9 @@ namespace {
     expect(sections.size() == 8, "input section count");
 
     std::set<std::string> paths;
-    std::set<std::string> tabIds;
-    std::set<std::string> tabTitles;
+    std::set<std::string> sectionIds;
     for (const schema_meta::Section& section : sections) {
-      expect(!section.tabId.empty() && !section.tabTitle.empty(), "input section has tab metadata");
-      tabIds.insert(section.tabId);
-      tabTitles.insert(section.tabTitle);
+      expect(sectionIds.insert(section.id).second, "input section ids are unique");
       for (const std::string& path : section.paths) {
         expect(paths.insert(path).second, "input section paths are unique");
         const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
@@ -577,15 +575,6 @@ namespace {
         expect(!meta.description.empty(), "input leaf has a description");
       }
     }
-    expect(
-        tabIds == std::set<std::string>{"keyboard", "pointer", "touchpad", "devices", "cursor"},
-        "input tab ids group sections"
-    );
-    expect(
-        tabTitles
-            == std::set<std::string>{"Keyboard", "Pointer & mouse", "Touchpad", "Devices", "Cursor & scrolling"},
-        "input tab titles"
-    );
     expect(paths.size() == 53, "input curated leaf count");
     expect(schema_meta::fieldMeta("input.keyboard.repeat_rate").unit == "Hz", "repeat rate unit");
     expect(schema_meta::fieldMeta("input.keyboard.repeat_delay").unit == "ms", "repeat delay unit");
@@ -690,12 +679,9 @@ namespace {
     expect(sections.size() == 9, "layout section count");
 
     std::set<std::string> paths;
-    std::set<std::string> tabIds;
-    std::set<std::string> tabTitles;
+    std::set<std::string> sectionIds;
     for (const schema_meta::Section& section : sections) {
-      expect(!section.tabId.empty() && !section.tabTitle.empty(), "layout section has tab metadata");
-      tabIds.insert(section.tabId);
-      tabTitles.insert(section.tabTitle);
+      expect(sectionIds.insert(section.id).second, "layout section ids are unique");
       for (const std::string& path : section.paths) {
         expect(paths.insert(path).second, "layout section paths are unique");
         const schema_meta::FieldMeta meta = schema_meta::fieldMeta(path);
@@ -703,8 +689,6 @@ namespace {
         expect(!meta.description.empty(), "layout leaf has a description");
       }
     }
-    expect(tabIds == std::set<std::string>{"layout", "workspaces"}, "layout tab ids group sections");
-    expect(tabTitles == std::set<std::string>{"Layout", "Workspaces"}, "layout tab titles");
     expect(paths.size() == 34, "layout curated leaf count");
     expect(schema_meta::fieldMeta("layout.gap").unit == "px", "layout gap unit");
     expect(schema_meta::fieldMeta("layout.struts.left").unit == "px", "strut unit");

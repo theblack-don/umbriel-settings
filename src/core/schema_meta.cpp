@@ -565,8 +565,6 @@ namespace schema_meta {
                 "input.keyboard.numlock_toggle",
                 "input.keyboard.track_layout",
             },
-            .tabId = "keyboard",
-            .tabTitle = "Keyboard",
         },
         Section{
             .id = "pointer-focus",
@@ -580,8 +578,6 @@ namespace schema_meta {
                 "input.mod_right_double_click",
                 "input.window_drag_toggle",
             },
-            .tabId = "pointer",
-            .tabTitle = "Pointer & mouse",
         },
         Section{
             .id = "mouse",
@@ -595,8 +591,6 @@ namespace schema_meta {
                 "input.mouse.scroll_button_lock",
                 "input.mouse.scroll_wheel_step",
             },
-            .tabId = "pointer",
-            .tabTitle = "Pointer & mouse",
         },
         Section{
             .id = "touchpad",
@@ -617,8 +611,6 @@ namespace schema_meta {
                 "input.touchpad.click_method",
                 "input.touchpad.tap_button_map",
             },
-            .tabId = "touchpad",
-            .tabTitle = "Touchpad",
         },
         Section{
             .id = "tablet",
@@ -631,8 +623,6 @@ namespace schema_meta {
                 "input.tablet.map_to_focused_window",
                 "input.tablet.map_to_output",
             },
-            .tabId = "devices",
-            .tabTitle = "Devices",
         },
         Section{
             .id = "touch",
@@ -641,8 +631,6 @@ namespace schema_meta {
                 "input.touch.enabled",
                 "input.touch.map_to_output",
             },
-            .tabId = "devices",
-            .tabTitle = "Devices",
         },
         Section{
             .id = "cursor-behavior",
@@ -654,8 +642,6 @@ namespace schema_meta {
                 "input.cursor.hide_on_touch",
                 "input.cursor.hide_timeout_ms",
             },
-            .tabId = "cursor",
-            .tabTitle = "Cursor & scrolling",
         },
         Section{
             .id = "drag-edge-scroll",
@@ -666,8 +652,6 @@ namespace schema_meta {
                 "input.drag_edge_scroll.delay_ms",
                 "input.drag_edge_scroll.max_speed",
             },
-            .tabId = "cursor",
-            .tabTitle = "Cursor & scrolling",
         },
     };
     return kSections;
@@ -685,8 +669,6 @@ namespace schema_meta {
                 "layout.extent_presets",
                 "layout.new_exits_fullscreen",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "scrolling",
@@ -697,8 +679,6 @@ namespace schema_meta {
                 "layout.scrolling.center_on_overview_select",
                 "layout.scrolling.default_extent_fraction",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "dwindle",
@@ -707,8 +687,6 @@ namespace schema_meta {
                 "layout.dwindle.preserve_split",
                 "layout.dwindle.new_toward_cursor",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "master",
@@ -719,8 +697,6 @@ namespace schema_meta {
                 "layout.master.new_on_top",
                 "layout.master.new_becomes_master",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "stacking",
@@ -728,8 +704,6 @@ namespace schema_meta {
             .paths = {
                 "layout.stacking.drop_zones",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "tabs",
@@ -741,8 +715,6 @@ namespace schema_meta {
                 "layout.tabs.scroll_switches_tabs",
                 "layout.tabs.middle_click_closes",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "struts",
@@ -753,8 +725,6 @@ namespace schema_meta {
                 "layout.struts.top",
                 "layout.struts.bottom",
             },
-            .tabId = "layout",
-            .tabTitle = "Layout",
         },
         Section{
             .id = "workspaces",
@@ -763,8 +733,6 @@ namespace schema_meta {
                 "workspaces.back_and_forth",
                 "workspaces.empty_above",
             },
-            .tabId = "workspaces",
-            .tabTitle = "Workspaces",
         },
         Section{
             .id = "overview",
@@ -778,8 +746,6 @@ namespace schema_meta {
                 "overview.shortcut_keys",
                 "overview.workspace_wallpaper",
             },
-            .tabId = "workspaces",
-            .tabTitle = "Workspaces",
         },
     };
     return kSections;
