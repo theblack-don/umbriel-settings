@@ -176,6 +176,7 @@ private:
   void applyChanges();
   void discardChanges();
   void reloadManagedStore();
+  void reloadConfiguration();
 
   void addGeneralToggle(
       Flex& parent, std::string_view path, std::string_view title, std::string_view description,

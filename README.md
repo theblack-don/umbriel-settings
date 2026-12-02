@@ -23,6 +23,7 @@ A standalone settings application for the [Umbriel](https://github.com/noctalia-
 - Pages use a uniform card hero: a Primary glyph tile, the page title with a Live badge, and the page description.
 - Boolean toggles are right-aligned on their row title, and the content column is capped at a Noctalia-style maximum width on wide windows.
 - Long settings pages end with an Apply/Discard footer. Displays keeps Reset Displays in its Summary card and does not duplicate it in the footer.
+- **Reload** in the header (or Ctrl+R) re-reads `config.toml`, the managed settings file, live outputs and workspaces, and the icon, cursor, and application catalogs. It refuses while the rule editor or unapplied edits are open, so staged changes are not lost.
 
 ## Sections and filters
 

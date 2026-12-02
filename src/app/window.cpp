@@ -1,5 +1,6 @@
 #include "app/window.h"
 
+#include "app/palette.h"
 #include "app/schema_form.h"
 #include "app/shortcuts_inhibit.h"
 #include "core/apply.h"
@@ -1065,6 +1066,19 @@ std::unique_ptr<Node> SettingsWindow::buildHeader(Renderer& renderer, float scal
       "M5 COMPLETE", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
   ));
   header->addChild(ui::button({
+      .text = "Reload",
+      .glyph = "refresh",
+      .fontSize = Style::fontSizeCaption * scale,
+      .glyphSize = Style::fontSizeCaption * scale,
+      .variant = ButtonVariant::Ghost,
+      .tooltip = "Reload config.toml and the managed settings from disk (Ctrl+R)",
+      .minHeight = Style::controlHeightSm * scale,
+      .paddingV = Style::spaceXs * scale,
+      .paddingH = Style::spaceSm * scale,
+      .radius = Style::scaledRadiusMd(scale),
+      .onClick = [this]() { reloadConfiguration(); },
+  }));
+  header->addChild(ui::button({
       .glyph = "x",
       .glyphSize = 18.0F * scale,
       .variant = ButtonVariant::Ghost,
@@ -1969,6 +1983,7 @@ void SettingsWindow::reloadManagedStore() {
   m_applyNotice = "Reloaded the managed settings file.";
   m_applyNoticeError = false;
 
+  m_keybindModKey = effectiveModKey().value_or("Super");
   loadSchema();
   captureAppearanceBaseline();
   captureInputBaseline();
@@ -1982,6 +1997,37 @@ void SettingsWindow::reloadManagedStore() {
   captureHotCornersBaseline();
   refreshAutostart();
   captureAutostartBaseline();
+  requestRebuild();
+}
+
+void SettingsWindow::reloadConfiguration() {
+  if (m_workspaceRuleDraft.has_value()) {
+    m_applyNotice = "Save or cancel the workspace rule editor before reloading the configuration.";
+    m_applyNoticeError = false;
+    requestRebuild();
+    return;
+  }
+  if (hasPendingChanges()) {
+    m_applyNotice = "Apply or discard unapplied edits before reloading the configuration.";
+    m_applyNoticeError = false;
+    requestRebuild();
+    return;
+  }
+
+  m_state = umbriel::query(m_state.configPath);
+  app::installPalette(m_state);
+  reloadManagedStore();
+  // reloadManagedStore() reports its own error when the managed file fails.
+  if (m_store.loaded()) {
+    m_applyNotice = m_state.umbrielFound
+        ? "Reloaded config.toml and the managed settings file from disk."
+        : "Reloaded config.toml, but the umbriel command was not found.";
+    m_applyNoticeError = false;
+  }
+  reloadIconThemes();
+  reloadCursorThemes();
+  reloadAppCatalog();
+  refreshWorkspaces();
   requestRebuild();
 }
 
@@ -9164,6 +9210,11 @@ void SettingsWindow::onKeyboardEvent(const KeyboardEvent& event) {
   }
   if (m_keybindRecordingCount == 0 && event.pressed && !event.preedit && event.sym == XKB_KEY_Escape) {
     close();
+    return;
+  }
+  if (m_keybindRecordingCount == 0 && event.pressed && !event.preedit
+      && (event.modifiers & KeyMod::Ctrl) != 0 && (event.sym == XKB_KEY_r || event.sym == XKB_KEY_R)) {
+    reloadConfiguration();
     return;
   }
   if (m_keybindRecordingCount == 0 && event.pressed && !event.preedit
