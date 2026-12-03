@@ -58,13 +58,14 @@ Symlinked and read-only config files must be preserved or refused safely; never 
 | Icons | custom theme picker and XDG/Qt/GTK writers |
 | Default Apps | custom MIME categories, `mimeapps.list` |
 | Layout & Workspaces | schema-driven plus inventory |
+| Window Rules | schema-driven plus snapshot detection |
 | Hot Corners | four action pickers |
 | Autostart | command list |
 | Advanced | full schema-generated browser |
 
 ### Later
 
-Window rules, layer rules, scratchpads, effects, per-device input overrides, visual display arrangement, HDR display fields, mouse/wheel/submap keybinds, localization.
+Layer rules, scratchpads, effects, per-device input overrides, visual display arrangement, HDR display fields, mouse/wheel/submap keybinds, localization.
 
 ## Milestones
 
@@ -83,6 +84,7 @@ Window rules, layer rules, scratchpads, effects, per-device input overrides, vis
 - **M5c (done):** conservative visual consistency: uniform page hero/Live badge and the Displays bottom footer.
 - **M5d (done):** exhaustive page dispatch, dead plumbing removal, final docs, and status copy.
 - **M5 complete.**
+- **M6a (done):** schema-driven Window Rules page with managed/inherited classification, runtime geometry keys, snapshot detection, and validated Apply/Remove actions.
 - **Post-M5 polish:** collapsible section cards with jump pills for Appearance, Input, and Layout & Workspaces; collapsible Hot Corners; pill filters for Keybinds and Advanced.
 
 ## Safety

@@ -2,7 +2,7 @@
 
 A standalone settings application for the [Umbriel](https://github.com/noctalia-dev/umbriel) Wayland compositor, built with the same C++ UI framework as Noctalia Settings.
 
-> **Status: M5 complete.** General, Appearance, Input, Layout & Workspaces, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are live. M5 polish covers truthful workspace/cursor/autostart states, Advanced counts and search, managed-store recovery, partial-apply disclosure, consistent Noctalia-style heroes, Hot Corners search, Keybinds and Displays bottom actions, and preserved scroll/caret behavior. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
+> **Status: M6a complete.** General, Appearance, Input, Layout & Workspaces, Window Rules, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are live. M5 polish covers truthful workspace/cursor/autostart states, Advanced counts and search, managed-store recovery, partial-apply disclosure, consistent Noctalia-style heroes, Hot Corners search, Keybinds and Displays bottom actions, and preserved scroll/caret behavior. M6a adds a schema-driven Window Rules page with snapshot-based detection. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
 
 ## What is here
 
@@ -130,6 +130,19 @@ Edits are staged. **Apply** validates and writes; **Discard** drops pending edit
 - Search filters rows and sections by label, path, or description, and rule cards by selector or layout summary.
 - **Reset Page** removes `layout.*`, `workspaces.*`, `overview.*`, per-output layout overrides, and managed `[[workspace]]` rules. It keeps workspace inventory, inherited rules, and other output keys.
 - **Apply** uses the normal validated publish/reload flow and refreshes the layout/output snapshots, saved baselines, runtime workspace list, and workspace rules afterward.
+
+## Window Rules page
+
+`umbriel-settings --page windowrules` (also `window-rules`) manages `[[window_rule]]` entries.
+
+- Managed rules live in `umbriel-settings.toml` and are ordered. Edits, duplicates, deletes, and moves stay in memory until **Apply**.
+- Inherited rules stay in `config.toml` or another include and are read-only here. **Copy to managed** creates an editable managed copy without touching the owning file.
+- Managed rules are appended through the optional include. A rule defined later in `config.toml` or another include is evaluated after the managed rules and wins conflicting fields; affected cards show a **Later** badge.
+- Detection is a snapshot picker fed by `umbriel windows --json`; there is no compositor-side interactive pick. It hides the settings window and, by default, hidden windows. Refresh re-reads the list.
+- Defaults capture an anchored exact `match.app_id` plus the floating pixel size. Title, XDG tag, content type, output, position, dialog, and force-floating are opt-in. Position is stored relative to the output's usable area, and tiled, fullscreen, or maximized windows capture no geometry.
+- Fields are discovered from `umbriel config schema --json` at runtime, including whichever floating-size or position keys the installed version exposes. The editor uses the schema leaf path, supports Clear/Inherit on every row, and omits border-color fields.
+- A rule with no match selectors warns but is allowed; it affects every window. Rules have no enabled flag or description key, so deleting a managed rule is the only way to disable it.
+- Search filters managed and inherited cards by summary or raw rule text. **Remove Managed Rules** stages deletion of all managed `[[window_rule]]` entries for the next Apply.
 
 ## Advanced page
 

@@ -12,6 +12,7 @@
 #include "core/schema_values.h"
 #include "core/settings_store.h"
 #include "core/umbriel.h"
+#include "core/window_rules.h"
 #include "core/workspace_rules.h"
 #include "core/workspaces.h"
 #include "render/animation/animation_manager.h"
@@ -77,6 +78,7 @@ private:
     Displays,
     Input,
     Layout,
+    WindowRules,
     HotCorners,
     Autostart,
     Keybinds,
@@ -97,7 +99,7 @@ private:
   };
 
   [[nodiscard]] static const PageInfo& pageInfo(Page page);
-  [[nodiscard]] static const std::array<Page, 13>& allPages();
+  [[nodiscard]] static const std::array<Page, 14>& allPages();
   [[nodiscard]] static Page pageFromId(std::string_view id);
   [[nodiscard]] static bool isContentSearchPage(Page page);
 
@@ -117,6 +119,17 @@ private:
   [[nodiscard]] std::unique_ptr<Node> buildAppearancePage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildInputPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildLayoutPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildWindowRulesPage(Renderer& renderer, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildWindowRuleEditor(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildWindowRulePicker(float scale);
+  void addWindowRuleField(
+      Flex& parent, const window_rules::RuleField& field, const window_rules::GeometryKeys& geometry,
+      nlohmann::json& draft, float scale
+  );
+  void addWindowRulePositionField(
+      Flex& parent, const window_rules::RuleField& field, nlohmann::json& draft, float scale
+  );
+  void refreshWindowRuleWindows();
   [[nodiscard]] std::unique_ptr<Node> buildHotCornersPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildAutostartPage(Renderer& renderer, float scale);
   [[nodiscard]] std::unique_ptr<Node> buildKeybindsPage(Renderer& renderer, float scale);
@@ -162,7 +175,9 @@ private:
   void captureOutputLayoutBaseline();
   void refreshWorkspaces();
   void refreshWorkspaceRules();
+  void refreshWindowRules();
   void resetLayoutPage();
+  void resetWindowRules();
   void refreshHotCorners();
   void captureHotCornersBaseline();
   void resetHotCornersPage();
@@ -286,6 +301,19 @@ private:
   std::optional<nlohmann::json> m_workspaceRuleDraft;
   std::string m_workspaceRuleEditKey;
   std::string m_workspaceRuleError;
+  window_rules::State m_windowRules;
+  std::string m_windowRulesError;
+  std::optional<nlohmann::json> m_windowRuleDraft;
+  std::optional<std::size_t> m_windowRuleEditIndex;
+  std::string m_windowRuleEditFingerprint;
+  std::string m_windowRuleError;
+  std::vector<window_rules::WindowInfo> m_windowRuleWindows;
+  std::unordered_map<std::string, window_rules::UsableArea> m_windowRuleUsableAreas;
+  std::string m_windowRuleWindowsError;
+  window_rules::CaptureOptions m_windowRuleCapture;
+  std::string m_windowRuleCaptureNotice;
+  bool m_windowRulePickerOpen = false;
+  bool m_windowRuleShowHidden = false;
   bool m_advancedShowAll = false;
   bool m_advancedModifiedOnly = false;
   std::set<std::string> m_advancedExpanded;

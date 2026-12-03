@@ -812,6 +812,9 @@ namespace schema_meta {
     if (path == "output" || path.starts_with("output.")) {
       return "Displays";
     }
+    if (path == "window_rule" || path.starts_with("window_rule.") || path.starts_with("window_rule[")) {
+      return "Window Rules";
+    }
     if (path == "keybinds" || path.starts_with("keybinds.")) {
       return "Keybinds";
     }
@@ -845,7 +848,10 @@ namespace schema_meta {
     if (path == "effects" || path.starts_with("effects.")) {
       return "Preset/file-managed";
     }
-    if (path.starts_with("window_rule") || path.starts_with("layer_rule")
+    if (path == "window_rule" || path.starts_with("window_rule.") || path.starts_with("window_rule[")) {
+      return "Window Rules page";
+    }
+    if (path.starts_with("layer_rule")
         || path.starts_with("scratchpad") || path.starts_with("security_context_rule")
         || path == "input.device" || path.starts_with("input.device.")
         || path.starts_with("input.device[") || path == "workspace"
