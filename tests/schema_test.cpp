@@ -921,6 +921,25 @@ namespace {
     expect(stagedManaged.staged, "staged managed value is marked staged");
   }
 
+  void testMissingSectionError() {
+    expect(
+        schema_values::isMissingSectionError("output", "error: unknown config key: output"),
+        "missing section error is recognized"
+    );
+    expect(
+        !schema_values::isMissingSectionError("output", "error: unknown config key: output.DP-1"),
+        "missing child key is not a missing section"
+    );
+    expect(
+        !schema_values::isMissingSectionError("output", "error: unknown config key: layout"),
+        "another section name is not a missing section"
+    );
+    expect(
+        !schema_values::isMissingSectionError("output", "could not connect to Umbriel"),
+        "unrelated error is not a missing section"
+    );
+  }
+
   void testAppearanceReset(const std::filesystem::path& root) {
     const schema::Result parsed = schema::parse(kSchema);
     const std::filesystem::path path = root / "managed.toml";
@@ -1494,6 +1513,7 @@ int main() {
   testWindowRuleDetection();
   testWindowRuleConfigValidation(root);
   testResolveOrigin();
+  testMissingSectionError();
   testAppearanceReset(root);
   testInputReset(root);
   testLayoutReset(root);

@@ -100,6 +100,19 @@ namespace schema_values {
     return snapshot;
   }
 
+  bool isMissingSectionError(std::string_view section, std::string_view error) {
+    const std::string expected = "error: unknown config key: " + std::string(section);
+    return error == std::string_view(expected);
+  }
+
+  Snapshot loadOptionalSection(std::string_view section) {
+    Snapshot snapshot = loadSection(section);
+    if (!snapshot.ok() && isMissingSectionError(section, snapshot.error)) {
+      snapshot.error.clear();
+    }
+    return snapshot;
+  }
+
   nlohmann::json tomlToJson(const toml::node& node) {
     if (node.is_boolean()) {
       return node.value<bool>().value_or(false);

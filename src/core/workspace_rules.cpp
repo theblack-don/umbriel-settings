@@ -126,6 +126,9 @@ namespace workspace_rules {
       if (state.error.empty()) {
         state.error = "could not read the effective workspace rules";
       }
+      if (schema_values::isMissingSectionError("workspace", state.error)) {
+        state.error.clear();
+      }
       return state;
     }
 

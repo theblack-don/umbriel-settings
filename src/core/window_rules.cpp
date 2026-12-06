@@ -354,6 +354,9 @@ namespace window_rules {
       if (state.error.empty()) {
         state.error = "could not read the effective window rules";
       }
+      if (schema_values::isMissingSectionError("window_rule", state.error)) {
+        state.error.clear();
+      }
       return state;
     }
 

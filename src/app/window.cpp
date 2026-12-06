@@ -1843,7 +1843,7 @@ void SettingsWindow::captureLayoutBaseline() {
 }
 
 void SettingsWindow::refreshOutputLayout() {
-  schema_values::Snapshot snapshot = schema_values::loadSection("output");
+  schema_values::Snapshot snapshot = schema_values::loadOptionalSection("output");
   if (!snapshot.ok()) {
     m_outputError = snapshot.error;
     m_outputSnapshot = {};

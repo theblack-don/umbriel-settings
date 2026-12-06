@@ -44,6 +44,9 @@ namespace schema_values {
   flattenJson(const nlohmann::json& value, std::string_view prefix = {});
 
   [[nodiscard]] Snapshot loadSection(std::string_view section);
+  [[nodiscard]] bool isMissingSectionError(std::string_view section, std::string_view error);
+  // Returns an empty successful snapshot when Umbriel omits an absent section.
+  [[nodiscard]] Snapshot loadOptionalSection(std::string_view section);
   [[nodiscard]] nlohmann::json tomlToJson(const toml::node& node);
 
   [[nodiscard]] Resolution resolveOrigin(
