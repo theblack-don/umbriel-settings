@@ -2,7 +2,7 @@
 
 A standalone settings application for the [Umbriel](https://github.com/noctalia-dev/umbriel) Wayland compositor, built with the same C++ UI framework as Noctalia Settings.
 
-> **Status: M6a complete.** General, Appearance, Input, Layout & Workspaces, Window Rules, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are live. M5 polish covers truthful workspace/cursor/autostart states, Advanced counts and search, managed-store recovery, partial-apply disclosure, consistent Noctalia-style heroes, Hot Corners search, Keybinds and Displays bottom actions, and preserved scroll/caret behavior. M6a adds a schema-driven Window Rules page with snapshot-based detection. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
+> **Version 0.2.0.** General, Appearance, Input, Layout & Workspaces, Window Rules, Advanced, Hot Corners, Autostart, Keybinds, Displays, Icons, Cursors, and Default Apps are available. Window Rules supports schema-driven, snapshot-based detection. Icons write GTK/detected Qt/KDE/GSettings, Cursors write Umbriel `[input.cursor]` plus GTK/GSettings, and Default Apps write only `$XDG_CONFIG_HOME/mimeapps.list`.
 
 ## What is here
 

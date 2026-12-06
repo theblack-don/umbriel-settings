@@ -533,37 +533,6 @@ namespace {
     return addCollapsibleSection(parent, pillRow, title, key, expandedSet, scale);
   }
 
-  void addMilestoneRow(
-      Flex& parent, std::string_view milestone, std::string_view title, std::string_view state, float scale
-  ) {
-    auto row = ui::row({
-        .align = FlexAlign::Center,
-        .justify = FlexJustify::Start,
-        .gap = Style::spaceSm * scale,
-        .fillWidth = true,
-    });
-    auto code = makeLabel(milestone, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::Primary), FontWeight::Bold);
-    code->setMinWidth(34.0F * scale);
-    row->addChild(std::move(code));
-    auto titleLabel = makeLabel(title, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface));
-    titleLabel->setFlexGrow(1.0F);
-    row->addChild(std::move(titleLabel));
-
-    const bool done = state == "Done";
-    const bool next = state == "Next";
-    row->addChild(makeBadge(
-        state,
-        done ? colorSpecFromRole(ColorRole::Primary, 0.18F)
-             : next ? colorSpecFromRole(ColorRole::Secondary, 0.18F)
-                    : colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.6F),
-        done ? colorSpecFromRole(ColorRole::Primary)
-             : next ? colorSpecFromRole(ColorRole::Secondary)
-                    : colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        scale
-    ));
-    parent.addChild(std::move(row));
-  }
-
 } // namespace
 
 SettingsWindow::SettingsWindow() = default;
@@ -573,43 +542,37 @@ const SettingsWindow::PageInfo& SettingsWindow::pageInfo(Page page) {
   static constexpr PageInfo kOverview{
       .title = "Overview",
       .glyph = "settings",
-      .description = "Status and project progress",
-      .milestone = "M0",
-      .keywords = "overview status home start foundation",
+      .description = "Compositor state, configuration paths, outputs, and palette",
+      .keywords = "overview status home start environment compositor configuration outputs palette build",
   };
   static constexpr PageInfo kGeneral{
       .title = "General",
       .glyph = "adjustments",
       .description = "Modifier key, Xwayland, startup and focus",
-      .milestone = "M1",
       .keywords = "general mod key modifier xwayland cheatsheet focus activate dialogs maximize startup",
   };
   static constexpr PageInfo kAppearance{
       .title = "Appearance",
       .glyph = "palette",
       .description = "Borders, blur, shadows, title bars, tabs",
-      .milestone = "M4",
       .keywords = "appearance look theme border radius blur shadow title bar tab",
   };
   static constexpr PageInfo kDisplays{
       .title = "Displays",
       .glyph = "device-desktop",
       .description = "Modes, scaling, rotation, arrangement",
-      .milestone = "M2",
       .keywords = "display monitor output screen mode scale rotate position",
   };
   static constexpr PageInfo kInput{
       .title = "Input",
       .glyph = "keyboard",
       .description = "Keyboard, mouse, touchpad, cursor",
-      .milestone = "M4",
       .keywords = "input keyboard mouse touchpad trackpad cursor pointer",
   };
   static constexpr PageInfo kLayout{
       .title = "Layout & Workspaces",
       .glyph = "layout",
       .description = "Gaps, scrolling, master, tabs, and workspaces",
-      .milestone = "M4",
       .keywords = "layout workspace gap strut scrolling dwindle master stacking tabs overview",
       .id = "layout",
   };
@@ -617,7 +580,6 @@ const SettingsWindow::PageInfo& SettingsWindow::pageInfo(Page page) {
       .title = "Window Rules",
       .glyph = "window",
       .description = "Match windows and override opening and live properties",
-      .milestone = "M6a",
       .keywords = "window rule rules app id title floating size position opacity blur border",
       .id = "windowrules",
   };
@@ -625,7 +587,6 @@ const SettingsWindow::PageInfo& SettingsWindow::pageInfo(Page page) {
       .title = "Hot Corners",
       .glyph = "corner-down-right",
       .description = "Corner actions and activation delays",
-      .milestone = "M4",
       .keywords = "hot corners corner action delay overview spawn shortcut",
       .id = "hotcorners",
   };
@@ -633,7 +594,6 @@ const SettingsWindow::PageInfo& SettingsWindow::pageInfo(Page page) {
       .title = "Autostart",
       .glyph = "rocket",
       .description = "Commands launched when Umbriel starts",
-      .milestone = "M4",
       .keywords = "autostart startup launch command exec session",
       .id = "autostart",
   };
@@ -641,35 +601,30 @@ const SettingsWindow::PageInfo& SettingsWindow::pageInfo(Page page) {
       .title = "Keybinds",
       .glyph = "keyboard",
       .description = "Shortcuts, actions, and managed overrides",
-      .milestone = "M2",
       .keywords = "keybind shortcut chord keyboard binding action",
   };
   static constexpr PageInfo kIcons{
       .title = "Icons",
       .glyph = "apps",
       .description = "Icon themes for GTK, Qt, and Noctalia",
-      .milestone = "M3",
       .keywords = "icons icon theme apps gtk qt desktop",
   };
   static constexpr PageInfo kCursors{
       .title = "Cursors",
       .glyph = "mouse-2",
       .description = "Cursor theme, size, and previews",
-      .milestone = "M3",
       .keywords = "cursor pointer mouse theme size xcursor",
   };
   static constexpr PageInfo kDefaultApps{
       .title = "Default Apps",
       .glyph = "world",
       .description = "Browser, mail, media, documents, files",
-      .milestone = "M3",
       .keywords = "default apps mime browser mail media documents files xdg",
   };
   static constexpr PageInfo kAdvanced{
       .title = "Advanced",
       .glyph = "sparkles",
       .description = "Complete schema-generated configuration",
-      .milestone = "M4",
       .keywords = "advanced all schema expert raw settings",
   };
 
@@ -1076,9 +1031,6 @@ std::unique_ptr<Node> SettingsWindow::buildHeader(Renderer& renderer, float scal
   ));
   header->addChild(std::move(titles));
   header->addChild(ui::spacer());
-  header->addChild(makeBadge(
-      "M6A COMPLETE", colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
-  ));
   header->addChild(ui::button({
       .text = "Reload",
       .glyph = "refresh",
@@ -1529,24 +1481,6 @@ std::unique_ptr<Node> SettingsWindow::buildOverview(Renderer& renderer, float sc
       m_state.colors.has_value() ? "Following Umbriel's effective [colors]" : "Built-in fallback palette",
       scale
   );
-
-  Flex* milestones = addSection(*page, "Foundation status", scale);
-  addMilestoneRow(*milestones, "M0", "Standalone window, renderer, input and assets", "Done", scale);
-  addMilestoneRow(*milestones, "M1", "Managed TOML, validation, include manager, General page", "Done", scale);
-  addMilestoneRow(*milestones, "M2", "Keybind editor", "Done", scale);
-  addMilestoneRow(*milestones, "M2", "Displays", "Done", scale);
-  addMilestoneRow(*milestones, "M3a", "Icons", "Done", scale);
-  addMilestoneRow(*milestones, "M3b", "Cursors", "Done", scale);
-  addMilestoneRow(*milestones, "M3c", "Default Apps", "Done", scale);
-  addMilestoneRow(*milestones, "M4a", "Appearance", "Done", scale);
-  addMilestoneRow(*milestones, "M4b", "Input", "Done", scale);
-  addMilestoneRow(*milestones, "M4c", "Layout & runtime workspaces", "Done", scale);
-  addMilestoneRow(*milestones, "M4c", "Workspace rules", "Done", scale);
-  addMilestoneRow(*milestones, "M4d", "Advanced schema browser", "Done", scale);
-  addMilestoneRow(*milestones, "M4e", "Hot Corners & Autostart", "Done", scale);
-  addMilestoneRow(*milestones, "M4", "All M4 pages complete", "Done", scale);
-  addMilestoneRow(*milestones, "M5", "Polish, consistency, and recovery", "Done", scale);
-  addMilestoneRow(*milestones, "M6a", "Window rules", "Done", scale);
 
   if (m_showAdvanced) {
     Flex* build = addSection(*page, "Build details", scale);
@@ -10501,11 +10435,6 @@ std::unique_ptr<Node> SettingsWindow::buildSearchResults(float scale) {
     }));
     row->addChild(makeLabel(
         info.title, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-    ));
-    row->addChild(ui::spacer());
-    row->addChild(makeBadge(
-        std::string(info.milestone), colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.65F),
-        colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
     ));
     card->addChild(std::move(row));
     card->addChild(makeLabel(

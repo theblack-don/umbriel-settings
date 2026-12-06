@@ -93,7 +93,6 @@ private:
     std::string_view title;
     std::string_view glyph;
     std::string_view description;
-    std::string_view milestone;
     std::string_view keywords;
     std::string_view id = {};
   };
